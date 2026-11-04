@@ -1,0 +1,72 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --color-accent: #27272a;
+  --color-accent-dark: #000000;
+  --color-accent-soft: #f2f2f3;
+  --color-bg: #f2f2f2;
+  --color-bg-grad-start: #fafafa;
+  --color-bg-grad-end: #ececec;
+  --color-card: #ffffff;
+  --color-sidebar: #ffffff;
+  --color-fg: #18181b;
+  --color-muted: #71717a;
+  --color-border: #e4e4e7;
+  --color-gold: #b8860b;
+  --color-gold-soft: #f5ecd6;
+  --color-shadow: rgba(0, 0, 0, 0.1);
+
+  /* Chart palette — validated with scripts/validate_palette.js against --color-card (light) */
+  --chart-blue: #2a78d6;
+  --chart-orange: #eb6834;
+  --chart-aqua: #1baf7a;
+  --chart-yellow: #eda100;
+  --chart-magenta: #e87ba4;
+}
+
+.dark {
+  --color-accent: #52525b;
+  --color-accent-dark: #d4d4d8;
+  --color-accent-soft: #232323;
+  --color-bg: #0a0a0a;
+  --color-bg-grad-start: #0a0a0a;
+  --color-bg-grad-end: #000000;
+  --color-card: #171717;
+  --color-sidebar: #111111;
+  --color-fg: #f4f4f5;
+  --color-muted: #a1a1aa;
+  --color-border: #292929;
+  --color-gold: #f0c766;
+  --color-gold-soft: #2e2a1c;
+  --color-shadow: rgba(0, 0, 0, 0.6);
+
+  /* Chart palette — validated with scripts/validate_palette.js against --color-card (dark) */
+  --chart-blue: #3987e5;
+  --chart-orange: #d95926;
+  --chart-aqua: #199e70;
+  --chart-yellow: #c98500;
+  --chart-magenta: #d55181;
+}
+
+@theme inline {
+  --color-accent: var(--color-accent);
+  --color-accent-dark: var(--color-accent-dark);
+  --color-accent-soft: var(--color-accent-soft);
+  --color-bg: var(--color-bg);
+  --color-card: var(--color-card);
+  --color-sidebar: var(--color-sidebar);
+  --color-fg: var(--color-fg);
+  --color-muted: var(--color-muted);
+  --color-border: var(--color-border);
+  --color-gold: var(--color-gold);
+  --color-gold-soft: var(--color-gold-soft);
+  --font-sans: var(--font-inter);
+}
+
+body {
+  background: linear-gradient(160deg, var(--color-bg-grad-start) 0%, var(--color-bg-grad-end) 100%);
+  color: var(--color-fg);
+  font-family: var(--font-sans), sans-serif;
+}

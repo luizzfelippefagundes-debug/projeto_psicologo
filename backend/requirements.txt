@@ -1,0 +1,12 @@
+fastapi
+uvicorn[standard]
+asyncpg
+pydantic-settings
+bcrypt
+pyjwt
+pydantic[email]
+google-genai
+anthropic
+resend
+httpx
+caldav

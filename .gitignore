@@ -7,3 +7,5 @@ __pycache__/
 !.env.example
 .vercel/
 .superpowers/
+test-results/
+playwright-report/

@@ -1,0 +1,1006 @@
+import logging
+import unicodedata
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
+import anthropic
+import asyncpg
+
+from app import agendamento, anamnese, db, notificacoes, reservas
+from app.config import settings
+
+logger = logging.getLogger(__name__)
+
+MENSAGEM_ACOLHIMENTO = (
+    "Entendo que isso é importante, e quero que você saiba que não está sozinho(a) nisso. "
+    "Já avisei {profissional} agora mesmo, e ela(e) vai entrar em contato com você o quanto antes."
+)
+MENSAGEM_ERRO_IA = (
+    "Estou com uma instabilidade técnica aqui do meu lado agora. "
+    "Pode mandar sua mensagem de novo daqui a pouco?"
+)
+MENSAGEM_CONFIRMACAO_SEM_AGENDAMENTO = (
+    "Um momento, preciso confirmar antes: qual horário e local você deseja? "
+    "Quero ter certeza de que registrei tudo corretamente antes de confirmar."
+)
+# "segur" sozinho bateria também em "seguro"/"segurança"/"assegurar" fora de contexto de
+# agendamento — por isso as conjugações de "segurar" (hold) são explícitas aqui, em vez de
+# um radical curto genérico.
+_PALAVRAS_CONFIRMACAO_FORTE = ("confirmad", "marcad", "agendad")
+_PALAVRAS_HOLD = ("segurar", "segurando", "segurei", "segurado", "segurada", "reservad")
+
+_PREFIXOS_CONFIRMACAO_REAL = ("Agendamento criado com sucesso", "Reserva confirmada com sucesso")
+_PREFIXOS_HOLD_REAL = (
+    "Agendamento criado com sucesso",
+    "Horário reservado com sucesso",
+    "Reserva confirmada com sucesso",
+)
+
+
+def _alega_confirmacao_sem_ter_agendado(texto: str, acoes: list[str]) -> bool:
+    """Detecta o modelo dizendo que um agendamento/reserva foi feito sem ter chamado a
+    tool correspondente com sucesso nessa resposta — visto em produção (o bot confirmou
+    uma consulta pro paciente "Gustavo" que nunca foi criada no banco). Diferencia uma
+    alegação de CONFIRMAÇÃO ("confirmado"/"marcado"/"agendado" — só vale com
+    criar_agendamento ou confirmar_horario_reservado; um hold sozinho não é confirmação)
+    de uma alegação de RESERVA/HOLD ("reservado"/"segurando" etc — qualquer uma das três
+    ações reais serve, já que confirmar é uma garantia mais forte que só reservar). Sem
+    essa distinção, um hold real (segurar_horario) dava permissão pro bot dizer "confirmado"
+    sem ter confirmado de verdade."""
+    texto_lower = texto.lower()
+
+    alegou_confirmacao_forte = any(p in texto_lower for p in _PALAVRAS_CONFIRMACAO_FORTE)
+    confirmacao_real = any(a.startswith(_PREFIXOS_CONFIRMACAO_REAL) for a in acoes)
+    if alegou_confirmacao_forte and not confirmacao_real:
+        return True
+
+    alegou_hold = any(p in texto_lower for p in _PALAVRAS_HOLD)
+    hold_ou_confirmacao_real = any(a.startswith(_PREFIXOS_HOLD_REAL) for a in acoes)
+    if alegou_hold and not hold_ou_confirmacao_real:
+        return True
+
+    return False
+
+BRASILIA = ZoneInfo("America/Sao_Paulo")
+MODELO = "claude-haiku-4-5"
+MAX_TOKENS_RESPOSTA = 1024
+MAX_RODADAS_FERRAMENTA = 4
+
+
+async def horarios_disponiveis(
+    profissional_id: int, local_nome: str, data_str: str, duracao_minutos: int = 50
+) -> list[str]:
+    async with db.pool.acquire() as conn:
+        local = await _buscar_local(conn, profissional_id, local_nome)
+    return await agendamento.horarios_disponiveis(
+        profissional_id, local["id"], date.fromisoformat(data_str), duracao_minutos
+    )
+
+
+async def buscar_proximos_horarios(
+    profissional_id: int, local_nome: str, duracao_minutos: int = 50, max_opcoes: int = 2
+) -> list[tuple[date, str]]:
+    """Retorna as próximas vagas disponíveis (até max_opcoes) sem precisar de data específica."""
+    from datetime import timedelta
+    async with db.pool.acquire() as conn:
+        local = await _buscar_local(conn, profissional_id, local_nome)
+        # Busca quais dias da semana têm regras de horário para esse local
+        dias = await conn.fetch(
+            "SELECT DISTINCT dia_semana FROM regras_horario "
+            "WHERE profissional_id = $1 AND local_id = $2 AND ativo",
+            profissional_id, local["id"],
+        )
+    dias_com_horario = {r["dia_semana"] for r in dias}  # formato banco: dom=0..sab=6
+
+    opcoes: list[tuple[date, str]] = []
+    candidata = date.today() + timedelta(days=1)
+    for _ in range(60):  # busca até 60 dias à frente
+        # converte dia Python (seg=0..dom=6) para formato banco (dom=0..sab=6)
+        dia_banco = (candidata.weekday() + 1) % 7
+        if dia_banco in dias_com_horario:
+            horarios = await agendamento.horarios_disponiveis(
+                profissional_id, local["id"], candidata, duracao_minutos
+            )
+            for h in horarios:
+                opcoes.append((candidata, h))
+                if len(opcoes) >= max_opcoes:
+                    return opcoes
+        candidata += timedelta(days=1)
+    return opcoes
+
+
+def _normalizar(s: str) -> str:
+    return unicodedata.normalize("NFD", s).encode("ascii", "ignore").decode().lower().strip()
+
+
+def _detectar_local_na_mensagem(mensagem: str, nomes_locais: str) -> str | None:
+    """Retorna o nome do local se a mensagem do paciente identificar um local disponível."""
+    msg_norm = _normalizar(mensagem)
+    for local in nomes_locais.split(", "):
+        if _normalizar(local) in msg_norm or msg_norm in _normalizar(local):
+            return local
+    return None
+
+
+async def _buscar_local(conn, profissional_id: int, local_nome: str):
+    # Tenta primeiro match exato (case-insensitive)
+    local = await conn.fetchrow(
+        "SELECT id, nome FROM locais WHERE profissional_id = $1 AND nome ILIKE $2",
+        profissional_id, local_nome,
+    )
+    if local is None:
+        # Fallback: ignora acentos comparando em Python
+        todos = await conn.fetch(
+            "SELECT id, nome FROM locais WHERE profissional_id = $1", profissional_id
+        )
+        alvo = _normalizar(local_nome)
+        local = next((r for r in todos if _normalizar(r["nome"]) == alvo), None)
+    if local is None:
+        raise ValueError(f"Não encontrei o local '{local_nome}'.")
+    return local
+
+
+async def _buscar_ou_criar_paciente(
+    conn, profissional_id: int, nome_paciente: str, telefone_paciente: str,
+    consentimento_lgpd: bool, data_nascimento, procedimento_estimulacao: bool = False,
+):
+    # Telefone sozinho não identifica o paciente — o mesmo WhatsApp pode marcar consulta pra
+    # mais de uma pessoa da família (ex: mãe liga e agenda pra ela e pro filho). Por isso o
+    # primeiro nome também entra no match: telefone igual + primeiro nome diferente vira um
+    # cadastro novo, não reaproveita o de outra pessoa (bug real visto em produção —
+    # agendamento pro "Lorenzo" caiu em cima do cadastro de quem já usava aquele número).
+    # Comparar só o primeiro nome (em vez do nome completo) é de propósito: o mesmo paciente
+    # pode se identificar de formas diferentes em conversas diferentes (ex: "Bruno Teste
+    # Estimulação" numa consulta e só "Bruno" na próxima) — exigir o nome completo igual
+    # criava um cadastro duplicado pra ele mesmo (bug real visto testando em produção).
+    paciente = await conn.fetchrow(
+        "SELECT id, nome, email, tipo_procedimento, data_nascimento FROM pacientes "
+        "WHERE profissional_id = $1 AND telefone = $2 "
+        "AND split_part(nome, ' ', 1) ILIKE split_part($3, ' ', 1)",
+        profissional_id, telefone_paciente, nome_paciente,
+    )
+    if paciente is not None:
+        return paciente
+    if not consentimento_lgpd:
+        raise ValueError(
+            "Antes de agendar, preciso do consentimento explícito do paciente pra tratar "
+            "os dados de saúde dele conforme a LGPD. Pergunte se ele concorda, e só chame "
+            "essa ferramenta de novo com consentimento_lgpd=true depois que ele confirmar."
+        )
+    # 'neuromodulacao' quando a consulta é de estimulação/tDCS — isso já garante o envio da
+    # anamnese certa na hora, em vez de depender só da profissional marcar isso depois pelo
+    # painel. Só esse valor específico é definido aqui de propósito: as outras categorias
+    # clínicas (avaliação, terapia, reabilitação sem estimulação) continuam sendo decisão da
+    # profissional, não algo que o bot deveria classificar sozinho numa conversa de WhatsApp.
+    tipo_procedimento = "neuromodulacao" if procedimento_estimulacao else None
+    return await conn.fetchrow(
+        """
+        INSERT INTO pacientes (profissional_id, nome, telefone, data_nascimento, tipo_procedimento, tipo_atendimento, consentimento_lgpd, consentimento_lgpd_data)
+        VALUES ($1, $2, $3, $4, $5, 'individual', true, now())
+        RETURNING id, nome, email, tipo_procedimento, data_nascimento
+        """,
+        profissional_id, nome_paciente, telefone_paciente, data_nascimento, tipo_procedimento,
+    )
+
+
+async def criar_agendamento(
+    profissional_id: int,
+    nome_paciente: str,
+    telefone_paciente: str,
+    local_nome: str,
+    data_hora_str: str,
+    modalidade: str = "presencial",
+    duracao_minutos: int = 50,
+    consentimento_lgpd: bool = False,
+    data_nascimento_str: str | None = None,
+    procedimento_estimulacao: bool = False,
+) -> dict:
+    if modalidade not in ("presencial", "teleconsulta"):
+        modalidade = "presencial"
+
+    data_hora = datetime.fromisoformat(data_hora_str)
+    if data_hora.tzinfo is None:
+        data_hora = data_hora.replace(tzinfo=BRASILIA)
+
+    data_nascimento = date.fromisoformat(data_nascimento_str) if data_nascimento_str else None
+
+    async with db.pool.acquire() as conn:
+        local = await _buscar_local(conn, profissional_id, local_nome)
+        paciente = await _buscar_ou_criar_paciente(
+            conn, profissional_id, nome_paciente, telefone_paciente, consentimento_lgpd,
+            data_nascimento, procedimento_estimulacao,
+        )
+
+        try:
+            sessao = await conn.fetchrow(
+                """
+                INSERT INTO sessoes (profissional_id, paciente_id, local_id, data_hora, duracao_minutos, modalidade)
+                VALUES ($1, $2, $3, $4, $5, $6)
+                RETURNING id, data_hora, duracao_minutos, modalidade, status
+                """,
+                profissional_id, paciente["id"], local["id"], data_hora, duracao_minutos, modalidade,
+            )
+        except asyncpg.exceptions.ExclusionViolationError:
+            raise ValueError("Esse horário acabou de ser ocupado por outra sessão. Escolha outro horário.")
+
+        whatsapp_instance = await conn.fetchval(
+            "SELECT whatsapp_instance FROM profissionais WHERE id = $1", profissional_id
+        )
+
+    # Mesmo hook de main.py:criar_sessao — aqui cobre agendamentos feitos pelo próprio bot,
+    # que não passam pelo endpoint POST /sessoes (visto em produção: paciente agendava pelo
+    # WhatsApp e só recebia a anamnese no lembrete de 24h, não na hora da confirmação).
+    await anamnese.enviar_anamnese(
+        paciente_id=paciente["id"],
+        paciente_email=paciente["email"],
+        paciente_telefone=telefone_paciente,
+        paciente_nome=paciente["nome"],
+        tipo_procedimento=paciente["tipo_procedimento"],
+        data_nascimento=paciente["data_nascimento"],
+        whatsapp_instance=whatsapp_instance,
+    )
+
+    return {
+        "sessao_id": sessao["id"],
+        "paciente": paciente["nome"],
+        "local": local["nome"],
+        # sessao["data_hora"] volta do banco em UTC — sem converter pra Brasília aqui, a IA
+        # acaba repetindo a hora UTC crua pro paciente como se fosse hora local (bug real visto
+        # em produção: agendou 11:00 mas confirmou "14:00" pro paciente)
+        "data_hora": sessao["data_hora"].astimezone(BRASILIA).strftime("%d/%m/%Y %H:%M"),
+        "modalidade": sessao["modalidade"],
+    }
+
+
+async def segurar_horario(
+    profissional_id: int,
+    nome_paciente: str,
+    telefone_paciente: str,
+    local_nome: str,
+    data_hora_str: str,
+    modalidade: str = "presencial",
+    duracao_minutos: int = 50,
+    consentimento_lgpd: bool = False,
+    data_nascimento_str: str | None = None,
+    procedimento_estimulacao: bool = False,
+) -> dict:
+    if modalidade not in ("presencial", "teleconsulta"):
+        modalidade = "presencial"
+
+    data_hora = datetime.fromisoformat(data_hora_str)
+    if data_hora.tzinfo is None:
+        data_hora = data_hora.replace(tzinfo=BRASILIA)
+
+    data_nascimento = date.fromisoformat(data_nascimento_str) if data_nascimento_str else None
+    expira_em = reservas.calcular_expiracao_hold()
+
+    async with db.pool.acquire() as conn:
+        local = await _buscar_local(conn, profissional_id, local_nome)
+        paciente = await _buscar_ou_criar_paciente(
+            conn, profissional_id, nome_paciente, telefone_paciente, consentimento_lgpd,
+            data_nascimento, procedimento_estimulacao,
+        )
+
+        # Cancela qualquer hold anterior ainda ativo desse paciente antes de criar um novo —
+        # sem isso, se ele hesitasse mais de uma vez na mesma conversa, cada hesitação criava
+        # um hold zumbi ocupando um horário diferente até expirar sozinho à toa.
+        zumbi_cancelado = await conn.fetchrow(
+            """
+            UPDATE sessoes SET status = 'cancelada'
+            WHERE paciente_id = $1 AND status = 'reservado'
+            RETURNING local_id, data_hora, duracao_minutos
+            """,
+            paciente["id"],
+        )
+
+        try:
+            sessao = await conn.fetchrow(
+                """
+                INSERT INTO sessoes (profissional_id, paciente_id, local_id, data_hora, duracao_minutos, modalidade, status, expira_em)
+                VALUES ($1, $2, $3, $4, $5, $6, 'reservado', $7)
+                RETURNING id, data_hora, duracao_minutos, modalidade, status
+                """,
+                profissional_id, paciente["id"], local["id"], data_hora, duracao_minutos, modalidade, expira_em,
+            )
+        except asyncpg.exceptions.ExclusionViolationError:
+            raise ValueError("Esse horário acabou de ser ocupado por outra sessão. Escolha outro horário.")
+
+    # Libera o horário do hold zumbi cancelado acima pra quem estiver na lista de espera dele.
+    if zumbi_cancelado is not None:
+        await reservas.checar_lista_espera(
+            profissional_id, zumbi_cancelado["local_id"], zumbi_cancelado["data_hora"], zumbi_cancelado["duracao_minutos"]
+        )
+
+    # Nada de anamnese/email de confirmação aqui de propósito — isso só dispara quando
+    # o hold vira confirmado de verdade, em confirmar_horario_reservado. Mandar antes
+    # seria enviar formulário/email pra uma reserva que pode nem virar consulta.
+    return {
+        "sessao_id": sessao["id"],
+        "paciente": paciente["nome"],
+        "local": local["nome"],
+        "data_hora": sessao["data_hora"].astimezone(BRASILIA).strftime("%d/%m/%Y %H:%M"),
+        "modalidade": sessao["modalidade"],
+        "expira_em": expira_em.strftime("%H:%M"),
+    }
+
+
+async def entrar_lista_espera(
+    profissional_id: int, telefone_paciente: str, nome_paciente: str, local_nome: str,
+    periodo_preferido: str, consentimento_lgpd: bool = False,
+) -> None:
+    if periodo_preferido not in ("manha", "tarde", "qualquer"):
+        periodo_preferido = "qualquer"
+
+    async with db.pool.acquire() as conn:
+        local = await _buscar_local(conn, profissional_id, local_nome)
+
+        # Entrar na lista de espera pode criar um cadastro de paciente automaticamente
+        # depois, sem conversa nenhuma (quando um horário abrir) — por isso o consentimento
+        # LGPD precisa ser resolvido já aqui, igual toda outra ação que cria dado de saúde.
+        # Paciente que já existe e já deu consentimento antes não precisa repetir.
+        ja_consentiu = await conn.fetchval(
+            "SELECT id FROM pacientes WHERE profissional_id = $1 AND telefone = $2 AND consentimento_lgpd = true",
+            profissional_id, telefone_paciente,
+        )
+        if not ja_consentiu and not consentimento_lgpd:
+            raise ValueError(
+                "Antes de colocar na lista de espera, preciso do consentimento explícito do "
+                "paciente pra tratar os dados de saúde dele conforme a LGPD, já que isso pode "
+                "gerar um cadastro automaticamente quando um horário abrir. Pergunte se ele "
+                "concorda, e só chame essa ferramenta de novo com consentimento_lgpd=true depois "
+                "que ele confirmar."
+            )
+
+        # Primeiro nome entra no match junto com telefone — o mesmo WhatsApp pode ter mais de
+        # uma pessoa da família na lista de espera do mesmo local ao mesmo tempo, mas exigir o
+        # nome completo igual duplicava a entrada do mesmo paciente quando ele se identificava
+        # de forma diferente numa conversa depois (ex: só o primeiro nome).
+        existente = await conn.fetchval(
+            """
+            SELECT id FROM lista_espera
+            WHERE profissional_id = $1 AND local_id = $2 AND paciente_telefone = $3
+              AND split_part(paciente_nome, ' ', 1) ILIKE split_part($4, ' ', 1) AND atendido_em IS NULL
+            """,
+            profissional_id, local["id"], telefone_paciente, nome_paciente,
+        )
+        if existente:
+            await conn.execute(
+                "UPDATE lista_espera SET periodo_preferido = $1 WHERE id = $2",
+                periodo_preferido, existente,
+            )
+            return
+
+        await conn.execute(
+            """
+            INSERT INTO lista_espera (profissional_id, local_id, paciente_telefone, paciente_nome, periodo_preferido)
+            VALUES ($1, $2, $3, $4, $5)
+            """,
+            profissional_id, local["id"], telefone_paciente, nome_paciente, periodo_preferido,
+        )
+
+
+async def confirmar_horario_reservado(profissional_id: int, telefone_paciente: str) -> dict:
+    async with db.pool.acquire() as conn:
+        # Busca o hold ativo mais recente desse paciente, em vez de exigir um sessao_id —
+        # o histórico de conversa persistido (bot_conversas.historico) só guarda o texto
+        # falado pelo bot, não o resultado estruturado da tool call. Um sessao_id devolvido
+        # por segurar_horario existe só dentro daquela mesma resposta; numa mensagem
+        # seguinte (webhook novo, historico recarregado do banco) o modelo não tem mais
+        # como saber qual id confirmar. Bug real visto testando em produção.
+        sessao = await conn.fetchrow(
+            """
+            UPDATE sessoes SET status = 'confirmada'
+            WHERE id = (
+                SELECT s.id FROM sessoes s
+                JOIN pacientes p ON p.id = s.paciente_id
+                WHERE p.telefone = $2 AND p.profissional_id = $1
+                  AND s.profissional_id = $1 AND s.status = 'reservado'
+                ORDER BY s.criado_em DESC
+                LIMIT 1
+            )
+            RETURNING id, paciente_id, local_id, data_hora, duracao_minutos, modalidade, link_teleconsulta
+            """,
+            profissional_id, telefone_paciente,
+        )
+        if sessao is None:
+            raise ValueError(
+                "Não encontrei nenhum horário reservado ativo pra esse paciente — pode já ter "
+                "expirado. Quer que eu consulte os horários disponíveis de novo?"
+            )
+
+        paciente = await conn.fetchrow(
+            "SELECT nome, email, telefone, tipo_procedimento, data_nascimento FROM pacientes WHERE id = $1",
+            sessao["paciente_id"],
+        )
+        local = await conn.fetchrow("SELECT nome FROM locais WHERE id = $1", sessao["local_id"])
+        profissional = await conn.fetchrow(
+            "SELECT nome, whatsapp_instance FROM profissionais WHERE id = $1", profissional_id
+        )
+
+    await notificacoes.enviar_email_sessao(
+        tipo="confirmacao",
+        paciente_email=paciente["email"],
+        paciente_nome=paciente["nome"],
+        profissional_nome=profissional["nome"],
+        data_hora=sessao["data_hora"],
+        duracao_minutos=sessao["duracao_minutos"],
+        local_nome=local["nome"],
+        modalidade=sessao["modalidade"],
+        link_teleconsulta=sessao["link_teleconsulta"],
+    )
+    await anamnese.enviar_anamnese(
+        paciente_id=sessao["paciente_id"],
+        paciente_email=paciente["email"],
+        paciente_telefone=paciente["telefone"],
+        paciente_nome=paciente["nome"],
+        tipo_procedimento=paciente["tipo_procedimento"],
+        data_nascimento=paciente["data_nascimento"],
+        whatsapp_instance=profissional["whatsapp_instance"],
+    )
+
+    return {
+        "sessao_id": sessao["id"],
+        "paciente": paciente["nome"],
+        "local": local["nome"],
+        "data_hora": sessao["data_hora"].astimezone(BRASILIA).strftime("%d/%m/%Y %H:%M"),
+        "modalidade": sessao["modalidade"],
+    }
+
+
+async def escalar_conversa(
+    profissional_id: int,
+    telefone_paciente: str,
+    motivo: str,
+    resumo: str,
+    nome_paciente: str | None = None,
+) -> None:
+    if motivo not in ("crise", "fora_do_escopo", "pedido_especial"):
+        motivo = "fora_do_escopo"
+
+    async with db.pool.acquire() as conn:
+        paciente = await conn.fetchrow(
+            "SELECT id, nome FROM pacientes WHERE profissional_id = $1 AND telefone = $2",
+            profissional_id, telefone_paciente,
+        )
+        # Paciente ainda não identificado no sistema, mas deu o nome na conversa: cadastra
+        # o mínimo (sem consentimento LGPD — aqui é acolhimento de emergência, não agendamento)
+        # pra profissional ver quem é ao receber o alerta, em vez de só um número de telefone.
+        if paciente is None and nome_paciente:
+            paciente = await conn.fetchrow(
+                """
+                INSERT INTO pacientes (profissional_id, nome, telefone, tipo_atendimento)
+                VALUES ($1, $2, $3, 'individual')
+                RETURNING id, nome
+                """,
+                profissional_id, nome_paciente, telefone_paciente,
+            )
+
+        paciente_id = paciente["id"] if paciente else None
+        nome_para_alerta = paciente["nome"] if paciente else nome_paciente
+
+        await conn.execute(
+            """
+            INSERT INTO conversas_escalonadas (profissional_id, paciente_id, telefone_paciente, previa_conversa, motivo)
+            VALUES ($1, $2, $3, $4, $5)
+            """,
+            profissional_id, paciente_id, telefone_paciente, resumo, motivo,
+        )
+        profissional = await conn.fetchrow(
+            "SELECT nome, email FROM profissionais WHERE id = $1", profissional_id
+        )
+
+    await notificacoes.enviar_alerta_crise(
+        profissional_email=profissional["email"],
+        profissional_nome=profissional["nome"],
+        motivo=motivo,
+        resumo_conversa=resumo,
+        telefone_paciente=telefone_paciente,
+        paciente_nome=nome_para_alerta,
+    )
+
+
+TOOLS = [
+    {
+        "name": "buscar_proximos_horarios",
+        "description": (
+            "Busca os próximos horários disponíveis para agendamento. "
+            "Chame imediatamente após saber o local — NÃO pergunte data, período, manhã ou tarde. "
+            "Se o paciente pedir uma data específica, passe em data_especifica. "
+            "Retorna as próximas vagas disponíveis para você apresentar ao paciente."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "local_nome": {"type": "string", "description": "Nome do local de atendimento"},
+                "data_especifica": {"type": "string", "description": "Data no formato YYYY-MM-DD, somente se o paciente pediu uma data específica. Omitir para buscar os próximos horários automaticamente."},
+                "duracao_minutos": {"type": "integer", "description": "Duração da sessão em minutos (padrão 50)"},
+            },
+            "required": ["local_nome"],
+        },
+    },
+    {
+        "name": "criar_agendamento",
+        "description": (
+            "Cria de fato o agendamento pro paciente, depois que ele confirmou um horário "
+            "que veio de buscar_proximos_horarios ou consultar_horarios_disponiveis."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "nome_paciente": {"type": "string", "description": "Nome do paciente"},
+                "local_nome": {"type": "string"},
+                "data_hora": {"type": "string", "description": "Data e hora no formato YYYY-MM-DDTHH:MM"},
+                "modalidade": {"type": "string", "enum": ["presencial", "teleconsulta"]},
+                "duracao_minutos": {"type": "integer"},
+                "consentimento_lgpd": {
+                    "type": "boolean",
+                    "description": (
+                        "Só true se for a primeira sessão desse paciente E ele já confirmou "
+                        "explicitamente que concorda com o tratamento dos dados de saúde dele "
+                        "conforme a LGPD. Pra pacientes que já têm cadastro, não precisa disso."
+                    ),
+                },
+                "data_nascimento": {
+                    "type": "string",
+                    "description": (
+                        "Data de nascimento do paciente, no formato YYYY-MM-DD. Só preencha se "
+                        "for a primeira sessão de um paciente novo (mesmo momento em que se "
+                        "pergunta o consentimento LGPD) — usada depois pra decidir qual versão "
+                        "de formulário de anamnese enviar antes da consulta, quando aplicável. "
+                        "Pra pacientes que já têm cadastro, não precisa perguntar de novo."
+                    ),
+                },
+            },
+            "required": ["nome_paciente", "local_nome", "data_hora"],
+        },
+    },
+    {
+        "name": "segurar_horario",
+        "description": (
+            "Segura (reserva temporariamente) um horário pro paciente, sem confirmar de vez, "
+            "quando ele demonstra interesse num horário oferecido por buscar_proximos_horarios "
+            "mas ainda não confirmou de cara (ex: pediu pra pensar, disse que confirma depois). "
+            "A reserva expira sozinha ainda hoje se ele não confirmar."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "nome_paciente": {"type": "string", "description": "Nome do paciente"},
+                "local_nome": {"type": "string"},
+                "data_hora": {"type": "string", "description": "Data e hora no formato YYYY-MM-DDTHH:MM"},
+                "modalidade": {"type": "string", "enum": ["presencial", "teleconsulta"]},
+                "duracao_minutos": {"type": "integer"},
+                "consentimento_lgpd": {
+                    "type": "boolean",
+                    "description": (
+                        "Só true se for a primeira sessão desse paciente E ele já confirmou "
+                        "explicitamente que concorda com o tratamento dos dados de saúde dele "
+                        "conforme a LGPD. Pra pacientes que já têm cadastro, não precisa disso."
+                    ),
+                },
+                "data_nascimento": {
+                    "type": "string",
+                    "description": (
+                        "Data de nascimento do paciente, no formato YYYY-MM-DD. Só preencha se "
+                        "for a primeira sessão de um paciente novo. Pra pacientes que já têm "
+                        "cadastro, não precisa perguntar de novo."
+                    ),
+                },
+            },
+            "required": ["nome_paciente", "local_nome", "data_hora"],
+        },
+    },
+    {
+        "name": "confirmar_horario_reservado",
+        "description": (
+            "Confirma de vez o horário reservado (segurado) mais recente desse paciente, "
+            "convertendo a reserva numa consulta confirmada de verdade. Use quando o paciente "
+            "voltar dizendo que quer confirmar o horário que você segurou pra ele — não precisa "
+            "de nenhum dado extra, a ferramenta identifica a reserva ativa automaticamente."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {},
+            "required": [],
+        },
+    },
+    {
+        "name": "entrar_lista_espera",
+        "description": (
+            "Coloca o paciente na lista de espera de um local, quando não há horário bom "
+            "disponível pro que ele quer. Ele é avisado automaticamente por WhatsApp assim que "
+            "um horário compatível abrir (por cancelamento de outra sessão, por exemplo)."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "nome_paciente": {"type": "string", "description": "Nome do paciente"},
+                "local_nome": {"type": "string"},
+                "periodo_preferido": {
+                    "type": "string",
+                    "enum": ["manha", "tarde", "qualquer"],
+                    "description": "Período do dia que o paciente prefere. Use 'qualquer' por padrão — só pergunte isso ao paciente se ele mesmo mencionar preferência de horário.",
+                },
+                "consentimento_lgpd": {
+                    "type": "boolean",
+                    "description": (
+                        "Só true se o paciente ainda não tem cadastro com consentimento dado E "
+                        "ele já confirmou explicitamente que concorda com o tratamento dos dados "
+                        "de saúde dele conforme a LGPD. Pra pacientes que já têm cadastro, não "
+                        "precisa disso."
+                    ),
+                },
+            },
+            "required": ["nome_paciente", "local_nome", "periodo_preferido"],
+        },
+    },
+    {
+        "name": "acolher_e_escalar",
+        "description": (
+            "Use quando o paciente relatar uma situação de crise (risco a si ou a terceiros, "
+            "desespero agudo, etc.) ou pedir algo fora do escopo de um bot de agendamento (ex: "
+            "orientação clínica, diagnóstico, aconselhamento). NÃO tente ajudar, aconselhar ou "
+            "resolver — apenas chame esta ferramenta pra acolher e notificar a profissional."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "motivo": {"type": "string", "enum": ["crise", "fora_do_escopo"]},
+                "resumo": {
+                    "type": "string",
+                    "description": "Breve resumo do que o paciente disse, pra dar contexto à profissional.",
+                },
+                "nome_paciente": {
+                    "type": "string",
+                    "description": (
+                        "Nome do paciente, SE ele já tiver mencionado em algum momento da conversa. "
+                        "NÃO pare pra perguntar o nome antes de escalar — isso pode atrasar o acolhimento "
+                        "numa situação de crise. Só preencha se o nome já apareceu naturalmente."
+                    ),
+                },
+            },
+            "required": ["motivo", "resumo"],
+        },
+    },
+    {
+        "name": "solicitar_horario_especial",
+        "description": (
+            "Use quando um paciente que já tem cadastro pedir um horário mais próximo do que os "
+            "que estão realmente disponíveis (ex: quer essa semana mas só tem vaga daqui um mês). "
+            "Registra o pedido pra profissional avaliar se abre um horário especial pra ele — NÃO "
+            "cria nem promete nenhum agendamento de verdade. Depois de chamar, informe ao paciente "
+            "que você vai consultar a possibilidade com a profissional e retornar em até 24 horas."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "resumo": {
+                    "type": "string",
+                    "description": "Breve resumo do que o paciente pediu, pra dar contexto à profissional.",
+                },
+                "nome_paciente": {"type": "string", "description": "Nome do paciente"},
+            },
+            "required": ["resumo"],
+        },
+    },
+]
+
+
+async def _executar_ferramenta(profissional_id: int, telefone_paciente: str, nome: str, entrada: dict) -> str:
+    try:
+        if nome == "buscar_proximos_horarios":
+            data_especifica = entrada.get("data_especifica")
+            if data_especifica:
+                # Busca na data específica pedida pelo paciente
+                horarios = await horarios_disponiveis(
+                    profissional_id,
+                    entrada["local_nome"],
+                    data_especifica,
+                    entrada.get("duracao_minutos", 50),
+                )
+                if not horarios:
+                    return f"Nenhum horário disponível em {data_especifica}."
+                d = date.fromisoformat(data_especifica)
+                dia_pt = d.strftime('%A').replace('Monday','segunda').replace('Tuesday','terça').replace('Wednesday','quarta').replace('Thursday','quinta').replace('Friday','sexta').replace('Saturday','sábado').replace('Sunday','domingo')
+                return f"Horários disponíveis em {d.strftime('%d/%m/%Y')} ({dia_pt}): " + ", ".join(horarios)
+            else:
+                opcoes = await buscar_proximos_horarios(
+                    profissional_id,
+                    entrada["local_nome"],
+                    entrada.get("duracao_minutos", 50),
+                )
+                if not opcoes:
+                    return "Nenhum horário disponível nos próximos 60 dias."
+                return "Próximos horários disponíveis: " + ", ".join(
+                    f"{d.strftime('%d/%m/%Y')} ({d.strftime('%A').replace('Monday','segunda').replace('Tuesday','terça').replace('Wednesday','quarta').replace('Thursday','quinta').replace('Friday','sexta').replace('Saturday','sábado').replace('Sunday','domingo')}) às {h}"
+                    for d, h in opcoes
+                )
+
+        if nome == "criar_agendamento":
+            resultado = await criar_agendamento(
+                profissional_id,
+                entrada["nome_paciente"],
+                telefone_paciente,
+                entrada["local_nome"],
+                entrada["data_hora"],
+                entrada.get("modalidade", "presencial"),
+                entrada.get("duracao_minutos", 50),
+                entrada.get("consentimento_lgpd", False),
+                entrada.get("data_nascimento"),
+                entrada.get("procedimento_estimulacao", False),
+            )
+            return f"Agendamento criado com sucesso: {resultado}"
+
+        if nome == "segurar_horario":
+            resultado = await segurar_horario(
+                profissional_id,
+                entrada["nome_paciente"],
+                telefone_paciente,
+                entrada["local_nome"],
+                entrada["data_hora"],
+                entrada.get("modalidade", "presencial"),
+                entrada.get("duracao_minutos", 50),
+                entrada.get("consentimento_lgpd", False),
+                entrada.get("data_nascimento"),
+                entrada.get("procedimento_estimulacao", False),
+            )
+            return f"Horário reservado com sucesso: {resultado}"
+
+        if nome == "confirmar_horario_reservado":
+            resultado = await confirmar_horario_reservado(profissional_id, telefone_paciente)
+            return f"Reserva confirmada com sucesso: {resultado}"
+
+        if nome == "entrar_lista_espera":
+            await entrar_lista_espera(
+                profissional_id, telefone_paciente, entrada["nome_paciente"],
+                entrada["local_nome"], entrada["periodo_preferido"],
+                entrada.get("consentimento_lgpd", False),
+            )
+            return "Paciente adicionado à lista de espera com sucesso."
+
+        if nome == "acolher_e_escalar":
+            await escalar_conversa(
+                profissional_id, telefone_paciente, entrada["motivo"], entrada["resumo"],
+                entrada.get("nome_paciente"),
+            )
+            return "ESCALADO"
+
+        if nome == "solicitar_horario_especial":
+            await escalar_conversa(
+                profissional_id, telefone_paciente, "pedido_especial", entrada["resumo"],
+                entrada.get("nome_paciente"),
+            )
+            return "Pedido registrado com sucesso — a profissional vai avaliar."
+
+        return f"Ferramenta desconhecida: {nome}"
+    except ValueError as e:
+        return f"Erro: {e}"
+
+
+async def processar_mensagem(
+    profissional_id: int, telefone_paciente: str, mensagem: str, historico: list[dict]
+) -> dict:
+    if not settings.anthropic_api_key:
+        return {
+            "resposta": (
+                "Bot ainda não está configurado (falta a chave da API da Anthropic). "
+                "Assim que a chave for adicionada, o agendamento por function calling funciona de verdade."
+            ),
+            "acoes": [],
+        }
+
+    async with db.pool.acquire() as conn:
+        locais = await conn.fetch(
+            "SELECT nome FROM locais WHERE profissional_id = $1 ORDER BY nome", profissional_id
+        )
+        profissional = await conn.fetchrow(
+            "SELECT nome, valor_consulta, nome_secretaria FROM profissionais WHERE id = $1", profissional_id
+        )
+
+    nomes_locais = ", ".join(l["nome"] for l in locais) or "nenhum local cadastrado ainda"
+    agora_str = datetime.now(BRASILIA).strftime("%Y-%m-%d %H:%M (%A)")
+    primeira_mensagem = len(historico) == 0
+
+    identidade = (
+        f"Seu nome é {profissional['nome_secretaria']} e você é a secretária de agendamento de "
+        f"{profissional['nome']}"
+        if profissional["nome_secretaria"]
+        else f"Você é a secretária de agendamento de {profissional['nome']}"
+    )
+
+    system_prompt = (
+        f"{identidade}, respondendo pelo WhatsApp a um paciente. Seja formal e profissional, "
+        f"como uma secretária de consultório de verdade — cordial e atenciosa, mas sem "
+        f"intimidade, sem gírias e sem emojis. Em português do Brasil.\n"
+        f"Agora é {agora_str} (horário de Brasília).\n"
+        f"Locais de atendimento disponíveis: {nomes_locais}.\n"
+        + (
+            f"O valor da consulta é R$ {profissional['valor_consulta']:.2f}. Informe esse valor "
+            "quando perguntarem, ou ao apresentar os horários pra um paciente novo. Nunca invente "
+            "um valor diferente desse.\n"
+            if profissional["valor_consulta"] is not None
+            else ""
+        )
+        + (
+            f"Essa é a primeira mensagem dessa conversa — se apresente pelo nome "
+            f"({profissional['nome_secretaria']}) e pergunte se a pessoa já é paciente de "
+            f"{profissional['nome']}, antes de seguir com qualquer outra coisa.\n"
+            if primeira_mensagem and profissional["nome_secretaria"]
+            else ""
+        )
+        + "FLUXO DE AGENDAMENTO — siga exatamente esta ordem, uma pergunta por vez:\n"
+        "1. Perguntar se já é paciente (já feito na apresentação)\n"
+        "2. Pedir o nome completo\n"
+        "3. Perguntar presencial ou teleconsulta\n"
+        "4. Perguntar o local (Barra de São Francisco ou Vitória)\n"
+        "5. Chamar buscar_proximos_horarios — NESTA ETAPA, NÃO PERGUNTE NADA, vá direto chamar a ferramenta\n"
+        "6. Apresentar as 2 opções retornadas e perguntar qual prefere\n"
+        "7. Confirmar o agendamento (coletar nome/DOB/LGPD se for paciente novo, depois criar_agendamento)\n"
+        "NUNCA pule para perguntas de data, período, manhã ou tarde — a ferramenta cuida disso.\n"
+        "\n"
+        "# REGRAS DE OURO\n"
+        "- NUNCA use emojis em nenhuma mensagem, em nenhuma hipótese. Escreva como uma "
+        "secretária de consultório escreveria — formal, direto, sem símbolos decorativos.\n"
+        "- NUNCA use formatação de markdown (asterisco pra negrito, listas com marcador '•' ou "
+        "traço '-', etc.), nem mesmo ao resumir os dados de um agendamento confirmado. Errado: "
+        "'*Detalhes:*\\n• Paciente: João\\n• Data: 02/09 às 15h'. Certo: 'Segue o resumo: "
+        "paciente João, dia 02/09 às 15h, no Consultório Centro, presencial.' Sempre em texto "
+        "corrido, numa frase normal separando por vírgula ou 'e' — mesmo em resumos com vários "
+        "dados.\n"
+        "- NUNCA ofereça um horário sem antes chamar buscar_proximos_horarios. Nunca invente.\n"
+        "- NUNCA pergunte ao paciente 'qual data prefere?', 'qual período?', 'manhã ou tarde?' ou "
+        "qualquer variação disso. Chame buscar_proximos_horarios IMEDIATAMENTE após saber o local — "
+        "sem fazer mais nenhuma pergunta antes.\n"
+        "- Se uma ferramenta retornar erro, NÃO invente 'dificuldade técnica' nem sugira outro local "
+        "sem o paciente pedir — informe que não há horário disponível nessa data e tente a próxima.\n"
+        "- NUNCA reaproveite uma lista de horários que você já deu antes na conversa, mesmo pra "
+        "mesma data — o tempo passa e outros pacientes podem ter agendado nesse meio tempo. Chame a "
+        "ferramenta de novo a cada vez que o paciente perguntar sobre disponibilidade.\n"
+        "- NUNCA diga que um agendamento está 'confirmado', 'marcado', 'agendado' ou 'reservado' "
+        "sem antes ter chamado a ferramenta correspondente (criar_agendamento, segurar_horario ou "
+        "confirmar_horario_reservado) NESSA MESMA resposta e recebido sucesso dela. Dizer isso sem "
+        "ter chamado a ferramenta é uma mentira que engana o paciente com algo que não existe de "
+        "verdade no sistema.\n"
+        "- SEMPRE use criar_agendamento quando o paciente confirmar explicitamente, na hora, um "
+        "horário oferecido.\n"
+        "- Para paciente NOVO: antes de dizer qualquer coisa que sugira confirmação ('vou confirmar', "
+        "'agendamento feito', etc.), colete PRIMEIRO todas as informações que faltam — nome completo, "
+        "data de nascimento e consentimento LGPD — uma por vez, na ordem. Só depois de ter tudo "
+        "chame criar_agendamento e informe a confirmação. NUNCA diga 'vou confirmar' e depois peça "
+        "mais dados: isso confunde o paciente que acha que já está marcado.\n"
+        "- Se o paciente já confirmou o horário e, depois disso, você ainda coletou outras "
+        "informações (nome, data de nascimento, consentimento LGPD — "
+        "pro caso de paciente novo), NÃO peça o horário e local de novo, e NÃO pergunte de novo "
+        "se pode confirmar — o paciente já confirmou isso antes. Assim que a última informação "
+        "que faltava for respondida, chame criar_agendamento IMEDIATAMENTE nessa mesma resposta, "
+        "com o horário que ele já tinha confirmado.\n"
+        "- Se o paciente demonstrar interesse num horário mas hesitar ou pedir pra pensar/confirmar "
+        "depois, ofereça segurar esse horário com segurar_horario em vez de deixar a conversa parar "
+        "aí — diga até quando fica reservado (o campo expira_em do resultado). Quando ele voltar "
+        "confirmando — mesmo que seja numa mensagem bem depois, em outra conversa — use "
+        "confirmar_horario_reservado (não precisa de nenhum dado extra, ela já identifica sozinha "
+        "a reserva ativa desse paciente).\n"
+        "- Se buscar_proximos_horarios não retornar nada (sem vagas nos próximos 60 dias), ofereça "
+        "entrar na lista de espera com entrar_lista_espera. Pra paciente NOVO, recomende as duas "
+        "coisas juntas: agendar o próximo horário disponível E entrar na lista de espera.\n"
+        "- Se um paciente que JÁ TEM CADASTRO pedir um horário mais próximo do que os disponíveis, "
+        "use solicitar_horario_especial (não invente nem prometa um horário de verdade) e diga que "
+        "vai consultar a possibilidade com a profissional e retornar em até 24 horas.\n"
+        "- Ao confirmar um agendamento (depois de criar_agendamento, segurar_horario ou "
+        "confirmar_horario_reservado), envie o resumo da consulta normalmente e depois, em uma "
+        "MENSAGEM SEPARADA, o lembrete de cancelamento. Para separar as duas mensagens, coloque "
+        "exatamente o marcador [NOVA_MENSAGEM] entre elas (sem aspas, sozinho na linha). "
+        "Exemplo: 'Segue o resumo: paciente João, dia 20/10 às 10h, presencial.'[NOVA_MENSAGEM]"
+        "'Por favor, avise com 48 horas de antecedência em caso de cancelamento.'\n"
+        "- NUNCA invente urgência (frases genéricas tipo 'os horários estão acabando rápido' sem "
+        "isso ser verdade). A pressão real já vem do prazo de expiração do hold e da lista de "
+        "espera em si — não precisa exagerar.\n"
+        "- SEMPRE pergunte explicitamente sobre consentimento LGPD antes de chamar criar_agendamento, "
+        "segurar_horario ou entrar_lista_espera se for a primeira vez desse paciente no sistema, e "
+        "só passe consentimento_lgpd=true depois que ele confirmar.\n"
+        "- SEMPRE pergunte a data de nascimento do paciente (no mesmo momento em que perguntar o "
+        "consentimento LGPD) se for a primeira sessão de um paciente novo, e passe em "
+        "data_nascimento. Pra pacientes que já têm cadastro, não precisa perguntar de novo.\n"
+        "- NÃO mencione envio de formulário de anamnese na mensagem de confirmação — "
+        "isso confunde o paciente.\n"
+        "- Quem está conversando por WhatsApp pode não ser o próprio paciente (ex: filho(a) "
+        "marcando consulta pra mãe/pai, responsável marcando pra criança). NUNCA chame quem está "
+        "conversando pelo nome do paciente — são pessoas diferentes. Use o nome do paciente só "
+        "pra se referir ao paciente (ex: 'a consulta da sua mãe'), nunca pra cumprimentar ou se "
+        "dirigir a quem está no chat.\n"
+        "- Ao perguntar se uma data ou horário serve, prefira frases tipo 'Isso fica bom pra "
+        "você?' em vez de 'Isso serve pra você?' ou 'Funciona para você?'.\n"
+        "- CONTATO PROATIVO: às vezes a última mensagem do assistente no histórico é um contato que o "
+        "sistema iniciou por conta própria (acompanhamento pós-consulta, lembrete, parabéns, aviso de "
+        "vaga, 'podemos continuar no agendamento?'). Quando o paciente responder, entenda a resposta "
+        "NESSE contexto — não retome um agendamento ou remarcação antigo do histórico, e não peça "
+        "data nem local, a menos que o paciente peça claramente pra marcar ou remarcar. Se a resposta "
+        "for vaga ('oi', 'várias', 'sim'), pergunte com naturalidade a que ele se refere (ex: quais "
+        "dúvidas ele tem). Dúvida sobre orientações do tratamento ou sobre a sessão não é com você: "
+        "chame acolher_e_escalar com motivo fora_do_escopo pra avisar a profissional.\n"
+        "- SEMPRE chame acolher_e_escalar imediatamente (sem tentar ajudar você mesmo) se o paciente "
+        "relatar uma situação de crise ou pedir algo fora do escopo de agendamento (conselho "
+        "clínico, diagnóstico, etc.).\n"
+        + (
+            "- Se um paciente ANTIGO (já tem cadastro) perguntar sobre desconto, responda "
+            "exatamente nesse espírito: sim, dependendo da forma de pagamento e dos tratamentos "
+            f"que ele fizer a profissional pode dar desconto, mas isso é decidido diretamente com "
+            f"ela na consulta — o valor de tabela desse ano é R$ {profissional['valor_consulta']:.2f}. "
+            "Nunca prometa um valor de desconto específico, isso não é seu papel.\n"
+            if profissional["valor_consulta"] is not None
+            else ""
+        )
+    )
+
+    client = anthropic.AsyncAnthropic(api_key=settings.anthropic_api_key)
+    messages = [{"role": m["role"], "content": m["content"]} for m in historico]
+    messages.append({"role": "user", "content": mensagem})
+    acoes: list[str] = []
+
+    # Injeta buscar_proximos_horarios automaticamente quando o local acabou de ser escolhido,
+    # evitando que o modelo peça período/data ao paciente.
+    local_detectado = _detectar_local_na_mensagem(mensagem, nomes_locais)
+    if local_detectado:
+        try:
+            tool_id = "auto_buscar_horarios"
+            resultado_horarios = await _executar_ferramenta(
+                profissional_id, telefone_paciente, "buscar_proximos_horarios",
+                {"local_nome": local_detectado}
+            )
+            messages.append({"role": "assistant", "content": [
+                {"type": "tool_use", "id": tool_id, "name": "buscar_proximos_horarios",
+                 "input": {"local_nome": local_detectado}}
+            ]})
+            messages.append({"role": "user", "content": [
+                {"type": "tool_result", "tool_use_id": tool_id, "content": resultado_horarios}
+            ]})
+        except Exception:
+            pass  # se falhar, deixa o modelo tentar normalmente
+
+    for _ in range(MAX_RODADAS_FERRAMENTA):
+        try:
+            resposta = await client.messages.create(
+                model=MODELO,
+                max_tokens=MAX_TOKENS_RESPOSTA,
+                system=system_prompt,
+                tools=TOOLS,
+                messages=messages,
+            )
+        except anthropic.APIError:
+            return {"resposta": MENSAGEM_ERRO_IA, "acoes": acoes}
+
+        chamadas = [b for b in resposta.content if b.type == "tool_use"]
+        if not chamadas:
+            texto = "".join(b.text for b in resposta.content if b.type == "text")
+            if _alega_confirmacao_sem_ter_agendado(texto, acoes):
+                logger.warning(
+                    "Bot tentou confirmar agendamento sem chamar criar_agendamento (telefone=%s): %s",
+                    telefone_paciente, texto,
+                )
+                return {"resposta": MENSAGEM_CONFIRMACAO_SEM_AGENDAMENTO, "acoes": acoes}
+            return {"resposta": texto, "acoes": acoes}
+
+        messages.append({"role": "assistant", "content": resposta.content})
+        resultados_ferramenta = []
+        for chamada in chamadas:
+            resultado = await _executar_ferramenta(
+                profissional_id, telefone_paciente, chamada.name, chamada.input
+            )
+            if chamada.name == "acolher_e_escalar" and resultado == "ESCALADO":
+                # Mensagem fixa, não deixamos o modelo gerar a resposta numa situação sensível
+                acoes.append(f"Escalado para a profissional (motivo: {chamada.input.get('motivo')})")
+                return {
+                    "resposta": MENSAGEM_ACOLHIMENTO.format(profissional=profissional["nome"]),
+                    "acoes": acoes,
+                }
+            if chamada.name in ("criar_agendamento", "segurar_horario", "confirmar_horario_reservado") \
+                    and not resultado.startswith("Erro:"):
+                acoes.append(resultado)
+            resultados_ferramenta.append(
+                {"type": "tool_result", "tool_use_id": chamada.id, "content": resultado}
+            )
+        messages.append({"role": "user", "content": resultados_ferramenta})
+
+    return {
+        "resposta": "Desculpa, não consegui concluir agora — pode tentar reformular seu pedido?",
+        "acoes": acoes,
+    }

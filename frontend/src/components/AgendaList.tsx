@@ -1,0 +1,986 @@
+"use client";
+
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useEffect, useState } from "react";
+import { Lock, LockOpen, Mic, Pencil, Plus, X } from "lucide-react";
+import { Modal } from "@/components/Modal";
+import { Select } from "@/components/Select";
+import type { PlaudGravacaoDetalhe, PlaudGravacaoDisponivel } from "@/lib/api";
+import { textoSimples } from "@/components/MarkdownTexto";
+import { TranscricaoChat } from "@/components/TranscricaoChat";
+import {
+  formatDataHoraBrasilia,
+  formatDiaMesCurto,
+  formatDiaSemanaCurto,
+  formatHoraBrasilia,
+  type Bloqueio,
+  type Local,
+  type Paciente,
+  type SessaoPeriodo,
+} from "@/lib/format";
+
+const API_URL = "/api"; // passa pelo rewrite do Next.js — cookie de sessão nasce no domínio do site
+const HORA_INICIO_PADRAO = 7;
+const HORA_FIM_PADRAO = 20; // 07:00 .. 20:00 quando não há nada fora dessa janela
+
+const CORES_LOCAL = [
+  "#7C3AED", // roxo (accent padrão)
+  "#0ea5e9", // azul
+  "#f59e0b", // âmbar
+  "#10b981", // verde
+  "#ec4899", // rosa
+  "#f97316", // laranja
+  "#06b6d4", // ciano
+];
+
+function corDoLocal(localId: number, locais: Local[]): string {
+  const idx = locais.findIndex((l) => l.id === localId);
+  return CORES_LOCAL[(idx < 0 ? 0 : idx) % CORES_LOCAL.length];
+}
+
+function pad2(n: number) {
+  return String(n).padStart(2, "0");
+}
+
+// A grade sempre cobre pelo menos 07:00–20:00, mas se tiver sessão ou bloqueio
+// (inclusive vindo do Google Calendar) fora desse intervalo, estica pra incluir —
+// senão um compromisso bem cedo ou tarde some da tela mesmo já estando sincronizado
+// (bug real: um evento do Google às 06:00 sincronizava certinho no banco, mas nunca
+// aparecia porque a grade só começava às 07:00).
+function calcularSlots(sessoes: SessaoPeriodo[], bloqueios: Bloqueio[], diaISO: string): string[] {
+  let inicioHora = HORA_INICIO_PADRAO;
+  let fimHora = HORA_FIM_PADRAO;
+
+  for (const sessao of sessoes) {
+    const { minutos } = partesBrasilia(sessao.data_hora);
+    const fimMinutos = minutos + sessao.duracao_minutos;
+    inicioHora = Math.min(inicioHora, Math.floor(minutos / 60));
+    fimHora = Math.max(fimHora, Math.ceil(fimMinutos / 60));
+  }
+  for (const bloqueio of bloqueios) {
+    const ini = partesBrasilia(bloqueio.data_inicio);
+    const fim = partesBrasilia(bloqueio.data_fim);
+    // Só expande a grade se o bloqueio começa/termina no próprio dia —
+    // bloqueios multi-dia (Google Calendar) não devem puxar a grade para 00:00 ou 24:00
+    if (ini.dataISO >= diaISO) {
+      inicioHora = Math.min(inicioHora, Math.floor(ini.minutos / 60));
+    }
+    if (fim.dataISO <= diaISO) {
+      fimHora = Math.max(fimHora, Math.ceil(fim.minutos / 60));
+    }
+  }
+  fimHora = Math.min(fimHora, 24);
+
+  const horas = Array.from({ length: fimHora - inicioHora }, (_, i) => inicioHora + i);
+  return horas.flatMap((hora) => [0, 30].map((minuto) => `${pad2(hora)}:${pad2(minuto)}`));
+}
+
+type FormState = {
+  pacienteId: string;
+  localId: string;
+  data: string;
+  hora: string;
+  duracao: string;
+  modalidade: "presencial" | "teleconsulta";
+  observacoes: string;
+};
+
+function sessaoParaFormState(sessao: SessaoPeriodo): FormState {
+  const dt = new Date(sessao.data_hora);
+  const dataISO = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(dt);
+  const hora = new Intl.DateTimeFormat("pt-BR", {
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+    timeZone: "America/Sao_Paulo",
+  }).format(dt);
+  return {
+    pacienteId: String(sessao.paciente_id),
+    localId: String(sessao.local_id),
+    data: dataISO,
+    hora,
+    duracao: String(sessao.duracao_minutos),
+    modalidade: sessao.modalidade,
+    observacoes: sessao.observacoes ?? "",
+  };
+}
+
+function formStateVazio(dataPadrao: string, localId: string, horaPadrao: string): FormState {
+  return {
+    pacienteId: "",
+    localId,
+    data: dataPadrao,
+    hora: horaPadrao,
+    duracao: "50",
+    modalidade: "presencial",
+    observacoes: "",
+  };
+}
+
+function InfoRow({ label, valor }: { label: string; valor: string }) {
+  return (
+    <div>
+      <p className="text-[12px] font-bold uppercase tracking-wide text-muted">{label}</p>
+      <p className="mt-1 text-[14.5px] font-semibold">{valor}</p>
+    </div>
+  );
+}
+
+function partesBrasilia(iso: string): { dataISO: string; minutos: number } {
+  const dataISO = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(
+    new Date(iso)
+  );
+  const [h, m] = formatHoraBrasilia(iso).split(":").map(Number);
+  return { dataISO, minutos: h * 60 + m };
+}
+
+type Posicao =
+  | { tipo: "sessao-inicio"; sessao: SessaoPeriodo }
+  | { tipo: "sessao-continuacao" }
+  | { tipo: "bloqueio-inicio"; bloqueio: Bloqueio }
+  | { tipo: "bloqueio-continuacao" }
+  | { tipo: "livre" };
+
+// Pra cada horário do dia, diz se ele é o início de uma sessão/bloqueio, se cai dentro
+// de um que começou antes (continuação), ou se está livre. Sessão tem prioridade sobre
+// bloqueio (não deveriam se sobrepor na prática, mas se sobrepuserem a sessão é o que
+// realmente importa mostrar).
+function posicaoDoSlot(
+  sessoes: SessaoPeriodo[],
+  bloqueios: Bloqueio[],
+  horaLabel: string,
+  diaISO: string,
+  slots: string[]
+): Posicao {
+  const [hs, ms] = horaLabel.split(":").map(Number);
+  const slotMinutos = hs * 60 + ms;
+
+  for (const sessao of sessoes) {
+    const { minutos: inicioMinutos } = partesBrasilia(sessao.data_hora);
+    const fimMinutos = inicioMinutos + sessao.duracao_minutos;
+    if (slotMinutos === inicioMinutos) return { tipo: "sessao-inicio", sessao };
+    if (slotMinutos > inicioMinutos && slotMinutos < fimMinutos) {
+      return { tipo: "sessao-continuacao" };
+    }
+  }
+
+  for (const bloqueio of bloqueios) {
+    const ini = partesBrasilia(bloqueio.data_inicio);
+    const fim = partesBrasilia(bloqueio.data_fim);
+    const inicioMinutos = ini.dataISO < diaISO ? 0 : ini.minutos;
+    const fimMinutos = fim.dataISO > diaISO ? 24 * 60 : fim.minutos;
+    if (slotMinutos >= inicioMinutos && slotMinutos < fimMinutos) {
+      // Bloqueio multi-dia iniciado antes de hoje: o primeiro slot da grade é o "inicio"
+      const ehInicio = ini.dataISO < diaISO ? horaLabel === slots[0] : slotMinutos === inicioMinutos;
+      return ehInicio ? { tipo: "bloqueio-inicio", bloqueio } : { tipo: "bloqueio-continuacao" };
+    }
+  }
+
+  return { tipo: "livre" };
+}
+
+export function AgendaList({
+  diaISO,
+  sessoes,
+  bloqueios,
+  locais,
+  pacientes,
+}: {
+  diaISO: string;
+  sessoes: SessaoPeriodo[];
+  bloqueios: Bloqueio[];
+  locais: Local[];
+  pacientes: Paciente[];
+}) {
+  const router = useRouter();
+  const slots = calcularSlots(sessoes, bloqueios, diaISO);
+  const [modalAberto, setModalAberto] = useState(false);
+  const [previewAberto, setPreviewAberto] = useState(false);
+  const [sessaoVisualizando, setSessaoVisualizando] = useState<SessaoPeriodo | null>(null);
+  const [sessaoEditando, setSessaoEditando] = useState<SessaoPeriodo | null>(null);
+  const [form, setForm] = useState<FormState>(
+    formStateVazio(diaISO, String(locais[0]?.id ?? ""), "09:00")
+  );
+  const [erro, setErro] = useState<string | null>(null);
+  const [salvando, setSalvando] = useState(false);
+  const [pendente, setPendente] = useState<{
+    titulo: string;
+    mensagem: string;
+    executar: (notificar: boolean) => Promise<void>;
+  } | null>(null);
+  const [bloqueando, setBloqueando] = useState<{ hora: string } | null>(null);
+  const [motivoBloqueio, setMotivoBloqueio] = useState("");
+  const [duracaoBloqueio, setDuracaoBloqueio] = useState("60");
+  const [gravacoesDisponiveis, setGravacoesDisponiveis] = useState<PlaudGravacaoDisponivel[]>([]);
+  const [modalPlaudAberto, setModalPlaudAberto] = useState(false);
+  const [vinculandoGravacao, setVinculandoGravacao] = useState(false);
+  const [gravacaoVinculada, setGravacaoVinculada] = useState<PlaudGravacaoDetalhe | null>(null);
+  const [transcricaoAberta, setTranscricaoAberta] = useState(false);
+  const [confirmandoWhatsapp, setConfirmandoWhatsapp] = useState(false);
+  const [confirmacaoWhatsappMsg, setConfirmacaoWhatsappMsg] = useState<string | null>(null);
+
+  // Atualiza sozinho a cada 30s — sem isso, um compromisso marcado no Google Calendar
+  // (sincronizado no servidor a cada 1min) só aparecia aqui depois de recarregar a
+  // página manualmente. Pausa enquanto algum modal estiver aberto pra não interromper
+  // o que a profissional estiver preenchendo.
+  useEffect(() => {
+    if (modalAberto || previewAberto || bloqueando) return;
+    const id = setInterval(() => router.refresh(), 30_000);
+    return () => clearInterval(id);
+  }, [modalAberto, previewAberto, bloqueando, router]);
+
+  function abrirCriacao(horaInicial?: string) {
+    setSessaoEditando(null);
+    setForm(formStateVazio(diaISO, String(locais[0]?.id ?? ""), horaInicial ?? "09:00"));
+    setErro(null);
+    setModalAberto(true);
+  }
+
+  function abrirEdicao(sessao: SessaoPeriodo) {
+    setGravacaoVinculada(null);
+    setTranscricaoAberta(false);
+    setSessaoEditando(sessao);
+    setForm(sessaoParaFormState(sessao));
+    setErro(null);
+    setModalAberto(true);
+  }
+
+  function abrirPreview(sessao: SessaoPeriodo) {
+    setSessaoVisualizando(sessao);
+    setPreviewAberto(true);
+    setConfirmacaoWhatsappMsg(null);
+  }
+
+  async function confirmarPorWhatsapp(sessaoId: number) {
+    setConfirmandoWhatsapp(true);
+    setConfirmacaoWhatsappMsg(null);
+    const res = await fetch(`${API_URL}/sessoes/${sessaoId}/confirmar-por-whatsapp`, {
+      method: "POST",
+      credentials: "include",
+    });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      setConfirmacaoWhatsappMsg(data.detail ?? "Não foi possível enviar agora, tenta de novo.");
+      setConfirmandoWhatsapp(false);
+      return;
+    }
+    setConfirmacaoWhatsappMsg("Confirmação enviada por WhatsApp.");
+    setConfirmandoWhatsapp(false);
+  }
+
+  async function salvarSessao(notificar: boolean) {
+    setErro(null);
+    setSalvando(true);
+
+    const dataHoraISO = `${form.data}T${form.hora}:00-03:00`;
+    const payload = {
+      paciente_id: Number(form.pacienteId),
+      local_id: Number(form.localId),
+      data_hora: dataHoraISO,
+      duracao_minutos: Number(form.duracao),
+      modalidade: form.modalidade,
+      observacoes: form.observacoes || null,
+      ...(sessaoEditando ? { notificar } : {}),
+    };
+
+    const url = sessaoEditando ? `${API_URL}/sessoes/${sessaoEditando.id}` : `${API_URL}/sessoes`;
+    const method = sessaoEditando ? "PATCH" : "POST";
+
+    const res = await fetch(url, {
+      method,
+      headers: { "Content-Type": "application/json" },
+      credentials: "include",
+      body: JSON.stringify(payload),
+    });
+
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      setErro(data.detail ?? "Não deu pra salvar a sessão.");
+      setSalvando(false);
+      return;
+    }
+
+    setSalvando(false);
+    setModalAberto(false);
+    router.refresh();
+  }
+
+  function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+
+    if (!form.pacienteId) {
+      setErro("Selecione um paciente.");
+      return;
+    }
+
+    if (sessaoEditando) {
+      const original = sessaoParaFormState(sessaoEditando);
+      const mudouHorario = original.data !== form.data || original.hora !== form.hora;
+      if (mudouHorario) {
+        setPendente({
+          titulo: "Salvar alterações",
+          mensagem: `A sessão de ${sessaoEditando.paciente_nome} vai mudar de horário. Notificar o paciente por email?`,
+          executar: salvarSessao,
+        });
+        return;
+      }
+    }
+
+    salvarSessao(false);
+  }
+
+  async function cancelarSessao(notificar: boolean) {
+    if (!sessaoEditando) return;
+    setSalvando(true);
+    await fetch(`${API_URL}/sessoes/${sessaoEditando.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      credentials: "include",
+      body: JSON.stringify({ status: "cancelada", notificar }),
+    });
+    setSalvando(false);
+    setModalAberto(false);
+    router.refresh();
+  }
+
+  function handleCancelarClick() {
+    if (!sessaoEditando) return;
+    setPendente({
+      titulo: "Cancelar sessão",
+      mensagem: `Cancelar a sessão de ${sessaoEditando.paciente_nome}? Notificar o paciente por email?`,
+      executar: cancelarSessao,
+    });
+  }
+
+  function cancelarDireto(sessao: SessaoPeriodo, e: React.MouseEvent) {
+    e.stopPropagation();
+    setSessaoEditando(sessao);
+    setPendente({
+      titulo: "Cancelar sessão",
+      mensagem: `Cancelar a sessão de ${sessao.paciente_nome}? Notificar o paciente por email?`,
+      executar: cancelarSessao,
+    });
+  }
+
+  async function marcarNaoCompareceu() {
+    if (!sessaoEditando) return;
+    setSalvando(true);
+    await fetch(`${API_URL}/sessoes/${sessaoEditando.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      credentials: "include",
+      body: JSON.stringify({ status: "nao_compareceu" }),
+    });
+    setSalvando(false);
+    setModalAberto(false);
+    router.refresh();
+  }
+
+  async function abrirBuscaPlaud() {
+    const res = await fetch(`${API_URL}/plaud/gravacoes-disponiveis`, { credentials: "include" });
+    if (res.ok) setGravacoesDisponiveis(await res.json());
+    setModalPlaudAberto(true);
+  }
+
+  async function vincularPlaud(gravacaoId: number) {
+    if (!sessaoEditando) return;
+    setVinculandoGravacao(true);
+    await fetch(`${API_URL}/plaud/gravacoes/${gravacaoId}/vincular`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      credentials: "include",
+      body: JSON.stringify({ sessao_id: sessaoEditando.id }),
+    });
+    setVinculandoGravacao(false);
+    setModalPlaudAberto(false);
+    // Sem isso, sessaoEditando fica com o plaud_gravacao_id antigo até fechar e
+    // reabrir o modal — router.refresh() atualiza a lista por trás, mas não essa
+    // cópia local — e o link "Ver transcrição" simplesmente não aparecia depois de
+    // vincular, sem nenhum aviso de que o vínculo funcionou.
+    setSessaoEditando((atual) => (atual ? { ...atual, plaud_gravacao_id: gravacaoId } : atual));
+    setGravacaoVinculada(null);
+    setTranscricaoAberta(false);
+    router.refresh();
+  }
+
+  async function carregarTranscricao() {
+    if (!sessaoEditando?.plaud_gravacao_id || gravacaoVinculada) {
+      setTranscricaoAberta((v) => !v);
+      return;
+    }
+    const res = await fetch(`${API_URL}/plaud/gravacoes/${sessaoEditando.plaud_gravacao_id}`, {
+      credentials: "include",
+    });
+    if (res.ok) setGravacaoVinculada(await res.json());
+    setTranscricaoAberta(true);
+  }
+
+  function abrirBloqueio(horaLabel: string) {
+    setBloqueando({ hora: horaLabel });
+    setMotivoBloqueio("");
+    setDuracaoBloqueio("60");
+  }
+
+  async function criarBloqueio(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (!bloqueando) return;
+    setSalvando(true);
+
+    const inicio = new Date(`${diaISO}T${bloqueando.hora}:00-03:00`);
+    const fim = new Date(inicio.getTime() + Number(duracaoBloqueio) * 60_000);
+
+    await fetch(`${API_URL}/bloqueios`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      credentials: "include",
+      body: JSON.stringify({
+        data_inicio: inicio.toISOString(),
+        data_fim: fim.toISOString(),
+        motivo: motivoBloqueio || null,
+      }),
+    });
+
+    setSalvando(false);
+    setBloqueando(null);
+    router.refresh();
+  }
+
+  async function removerBloqueio(bloqueio: Bloqueio, e: React.MouseEvent) {
+    e.stopPropagation();
+    await fetch(`${API_URL}/bloqueios/${bloqueio.id}`, { method: "DELETE", credentials: "include" });
+    router.refresh();
+  }
+
+  const locaisNoDia = locais.filter((l) =>
+    sessoes.some((s) => s.local_id === l.id)
+  );
+
+  return (
+    <>
+      <div className="mb-4 flex items-center justify-between gap-4">
+        <div className="flex flex-wrap items-center gap-3">
+          {locais.length > 1 &&
+            locais.map((l) => (
+              <span key={l.id} className="flex items-center gap-1.5 text-[12.5px] font-semibold text-muted">
+                <span
+                  className="inline-block h-3 w-3 rounded-full"
+                  style={{ backgroundColor: corDoLocal(l.id, locais) }}
+                />
+                {l.nome}
+              </span>
+            ))}
+        </div>
+        <button
+          type="button"
+          onClick={() => abrirCriacao()}
+          className="flex shrink-0 items-center gap-1.5 rounded-xl bg-accent px-4 py-2.5 text-[13.5px] font-bold text-white transition-colors hover:bg-accent-dark"
+        >
+          <Plus className="h-4 w-4" strokeWidth={2.5} />
+          Nova sessão
+        </button>
+      </div>
+
+      <div className="overflow-hidden rounded-2xl border border-border bg-card shadow-[0_8px_24px_var(--color-shadow)]">
+        {slots.map((horaLabel) => {
+          const pos = posicaoDoSlot(sessoes, bloqueios, horaLabel, diaISO, slots);
+
+          if (pos.tipo === "sessao-continuacao" || pos.tipo === "bloqueio-continuacao") {
+            // determina a cor da sessão/bloqueio que está em andamento nesse slot
+            let corContinuacao: string | undefined;
+            if (pos.tipo === "sessao-continuacao") {
+              const sessaoAtiva = sessoes.find((s) => {
+                const { minutos: ini } = partesBrasilia(s.data_hora);
+                const [hs, ms] = horaLabel.split(":").map(Number);
+                const slotMin = hs * 60 + ms;
+                return slotMin > ini && slotMin < ini + s.duracao_minutos;
+              });
+              if (sessaoAtiva) corContinuacao = corDoLocal(sessaoAtiva.local_id, locais);
+            }
+            return (
+              <div
+                key={horaLabel}
+                className="flex items-center gap-2 border-b border-border py-2 pr-5 text-[12px] text-muted last:border-0"
+                style={corContinuacao
+                  ? { borderLeft: `4px solid ${corContinuacao}`, paddingLeft: "calc(1.25rem - 4px)" }
+                  : { paddingLeft: "1.25rem" }}
+              >
+                <span className="w-12 shrink-0 font-semibold">{horaLabel}</span>
+                <span>↳ continuação do horário anterior</span>
+              </div>
+            );
+          }
+
+          if (pos.tipo === "sessao-inicio") {
+            const sessao = pos.sessao;
+            const pillClasse =
+              sessao.status === "confirmada"
+                ? "bg-accent-soft text-accent-dark"
+                : sessao.status === "concluida"
+                  ? "bg-black/5 text-muted"
+                  : "bg-red-500/10 text-red-600";
+            const pillLabel =
+              sessao.status === "confirmada"
+                ? "Confirmada"
+                : sessao.status === "concluida"
+                  ? "Concluída"
+                  : "Não compareceu";
+            const cor = corDoLocal(sessao.local_id, locais);
+            return (
+              <div
+                key={horaLabel}
+                className="flex w-full items-center gap-3 border-b border-border py-3.5 pr-5 transition-colors last:border-0 hover:bg-accent-soft/40"
+                style={{ borderLeft: `4px solid ${cor}`, paddingLeft: "calc(1.25rem - 4px)" }}
+              >
+                <button
+                  type="button"
+                  onClick={() => abrirPreview(sessao)}
+                  className="flex min-w-0 flex-1 items-center gap-4 text-left"
+                >
+                  <span className="w-12 shrink-0 text-[13px] font-bold text-muted">{horaLabel}</span>
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-[14.5px] font-bold">{sessao.paciente_nome}</div>
+                    <div className="truncate text-[12.5px] text-muted">
+                      {sessao.local_nome} ·{" "}
+                      {sessao.modalidade === "teleconsulta" ? "Teleconsulta" : "Presencial"}
+                    </div>
+                  </div>
+                </button>
+                <span className={`shrink-0 rounded-full px-2.5 py-1 text-[11.5px] font-bold ${pillClasse}`}>
+                  {pillLabel}
+                </span>
+                {sessao.status === "confirmada" && (
+                  <button
+                    type="button"
+                    onClick={(e) => cancelarDireto(sessao, e)}
+                    aria-label="Cancelar sessão"
+                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-muted hover:bg-red-500/10 hover:text-red-600"
+                  >
+                    <X className="h-3.5 w-3.5" strokeWidth={2.5} />
+                  </button>
+                )}
+              </div>
+            );
+          }
+
+          if (pos.tipo === "bloqueio-inicio") {
+            const bloqueio = pos.bloqueio;
+            return (
+              <div key={horaLabel} className="border-b border-border last:border-0">
+                <div className="flex items-center gap-4 px-5 py-3.5">
+                  <span className="w-12 shrink-0 text-[13px] font-bold text-muted">{horaLabel}</span>
+                  <div className="min-w-0 flex-1 truncate text-[13.5px] text-muted">
+                    {bloqueio.motivo || "Horário bloqueado"}
+                  </div>
+                  <span className="shrink-0 rounded-full bg-black/5 px-2.5 py-1 text-[11.5px] font-bold text-muted">
+                    Ocupado
+                  </span>
+                  <button
+                    type="button"
+                    onClick={(e) => removerBloqueio(bloqueio, e)}
+                    aria-label="Desbloquear horário"
+                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-muted hover:bg-accent-soft hover:text-fg"
+                  >
+                    <Lock className="h-3.5 w-3.5" strokeWidth={2.25} />
+                  </button>
+                </div>
+                {bloqueio.provavel_paciente_nome && (
+                  <div className="mx-5 mb-3 flex flex-wrap items-center gap-2 rounded-xl bg-gold-soft px-3.5 py-2.5 text-[12.5px]">
+                    <Mic className="h-3.5 w-3.5 shrink-0 text-gold" strokeWidth={2.25} />
+                    <span className="text-gold">
+                      Parece consulta com <strong>{bloqueio.provavel_paciente_nome}</strong>, que ainda não
+                      está cadastrado.
+                    </span>
+                    <Link
+                      href={`/pacientes?prefill_nome=${encodeURIComponent(bloqueio.provavel_paciente_nome)}`}
+                      className="font-bold text-gold underline hover:no-underline"
+                    >
+                      Cadastrar paciente
+                    </Link>
+                  </div>
+                )}
+              </div>
+            );
+          }
+
+          return (
+            <div
+              key={horaLabel}
+              className="flex items-center gap-4 border-b border-border px-5 py-3.5 transition-colors last:border-0 hover:bg-accent-soft/40"
+            >
+              <button
+                type="button"
+                onClick={() => abrirCriacao(horaLabel)}
+                className="flex min-w-0 flex-1 items-center gap-4 text-left text-muted"
+              >
+                <span className="w-12 shrink-0 text-[13px] font-bold">{horaLabel}</span>
+                <span className="flex-1 text-[13.5px]">Livre</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => abrirBloqueio(horaLabel)}
+                aria-label="Bloquear horário"
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-muted hover:bg-accent-soft hover:text-fg"
+              >
+                <LockOpen className="h-3.5 w-3.5" strokeWidth={2.25} />
+              </button>
+            </div>
+          );
+        })}
+      </div>
+
+      <Modal open={previewAberto} onClose={() => setPreviewAberto(false)} title="Detalhes da sessão">
+        {sessaoVisualizando && (
+          <div className="flex flex-col gap-4">
+            <InfoRow label="Paciente" valor={sessaoVisualizando.paciente_nome} />
+            <InfoRow label="Local" valor={sessaoVisualizando.local_nome} />
+            <div className="grid grid-cols-2 gap-3">
+              <InfoRow label="Hora" valor={formatHoraBrasilia(sessaoVisualizando.data_hora)} />
+              <InfoRow label="Duração" valor={`${sessaoVisualizando.duracao_minutos} min`} />
+            </div>
+            <InfoRow
+              label="Modalidade"
+              valor={sessaoVisualizando.modalidade === "presencial" ? "Presencial" : "Teleconsulta"}
+            />
+            <InfoRow label="Anotações" valor={sessaoVisualizando.observacoes || "—"} />
+
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+              <button
+                type="button"
+                onClick={() => confirmarPorWhatsapp(sessaoVisualizando.id)}
+                disabled={confirmandoWhatsapp}
+                className="rounded-xl border border-border px-4 py-2.5 text-[13.5px] font-bold text-fg transition-colors hover:bg-accent-soft disabled:opacity-60"
+              >
+                {confirmandoWhatsapp ? "Enviando..." : "Confirmar por WhatsApp"}
+              </button>
+
+              <div className="flex gap-3">
+                <button
+                  type="button"
+                  onClick={() => setPreviewAberto(false)}
+                  className="rounded-xl border border-border px-5 py-2.5 text-[14.5px] font-bold text-fg transition-colors hover:bg-accent-soft"
+                >
+                  Fechar
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPreviewAberto(false);
+                    abrirEdicao(sessaoVisualizando);
+                  }}
+                  className="flex items-center gap-1.5 rounded-xl bg-accent px-5 py-2.5 text-[14.5px] font-bold text-white transition-colors hover:bg-accent-dark"
+                >
+                  <Pencil className="h-3.5 w-3.5" strokeWidth={2.25} />
+                  Editar
+                </button>
+              </div>
+            </div>
+            {confirmacaoWhatsappMsg && (
+              <p className="text-[13px] font-semibold text-muted">{confirmacaoWhatsappMsg}</p>
+            )}
+          </div>
+        )}
+      </Modal>
+
+      <Modal
+        open={modalAberto}
+        onClose={() => setModalAberto(false)}
+        title={sessaoEditando ? "Editar sessão" : "Nova sessão"}
+      >
+        <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+          <div className="flex flex-col">
+            <label htmlFor="paciente" className="mb-1.5 text-sm font-semibold">
+              Paciente
+            </label>
+            <Select
+              id="paciente"
+              value={form.pacienteId}
+              onChange={(value) => setForm({ ...form, pacienteId: value })}
+              placeholder="Selecione um paciente"
+              options={pacientes.map((p) => ({ value: String(p.id), label: p.nome }))}
+            />
+          </div>
+
+          <div className="flex flex-col">
+            <label htmlFor="local" className="mb-1.5 text-sm font-semibold">
+              Local
+            </label>
+            <Select
+              id="local"
+              value={form.localId}
+              onChange={(value) => setForm({ ...form, localId: value })}
+              options={locais.map((l) => ({ value: String(l.id), label: l.nome }))}
+            />
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div className="flex flex-col">
+              <label htmlFor="data" className="mb-1.5 text-sm font-semibold">
+                Data
+              </label>
+              <input
+                id="data"
+                type="date"
+                required
+                value={form.data}
+                onChange={(e) => setForm({ ...form, data: e.target.value })}
+                className="rounded-xl border-[1.5px] border-border bg-[var(--color-accent-soft)] px-3 py-2.5 text-[14.5px] outline-none focus:border-accent"
+              />
+            </div>
+            <div className="flex flex-col">
+              <label htmlFor="hora" className="mb-1.5 text-sm font-semibold">
+                Hora
+              </label>
+              <input
+                id="hora"
+                type="time"
+                required
+                value={form.hora}
+                onChange={(e) => setForm({ ...form, hora: e.target.value })}
+                className="rounded-xl border-[1.5px] border-border bg-[var(--color-accent-soft)] px-3 py-2.5 text-[14.5px] outline-none focus:border-accent"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div className="flex flex-col">
+              <label htmlFor="duracao" className="mb-1.5 text-sm font-semibold">
+                Duração (min)
+              </label>
+              <input
+                id="duracao"
+                type="number"
+                min={10}
+                step={5}
+                required
+                value={form.duracao}
+                onChange={(e) => setForm({ ...form, duracao: e.target.value })}
+                className="rounded-xl border-[1.5px] border-border bg-[var(--color-accent-soft)] px-3 py-2.5 text-[14.5px] outline-none focus:border-accent"
+              />
+            </div>
+            <div className="flex flex-col">
+              <label htmlFor="modalidade" className="mb-1.5 text-sm font-semibold">
+                Modalidade
+              </label>
+              <Select
+                id="modalidade"
+                value={form.modalidade}
+                onChange={(value) =>
+                  setForm({ ...form, modalidade: value as "presencial" | "teleconsulta" })
+                }
+                options={[
+                  { value: "presencial", label: "Presencial" },
+                  { value: "teleconsulta", label: "Teleconsulta" },
+                ]}
+              />
+            </div>
+          </div>
+
+          <div className="flex flex-col">
+            <label htmlFor="observacoes" className="mb-1.5 text-sm font-semibold">
+              Anotações
+            </label>
+            <textarea
+              id="observacoes"
+              rows={3}
+              value={form.observacoes}
+              onChange={(e) => setForm({ ...form, observacoes: e.target.value })}
+              placeholder="Observações sobre a sessão..."
+              className="rounded-xl border-[1.5px] border-border bg-[var(--color-accent-soft)] px-3 py-2.5 text-[14.5px] outline-none focus:border-accent"
+            />
+          </div>
+
+          {sessaoEditando && (
+            <div className="flex flex-col gap-2">
+              <button
+                type="button"
+                onClick={abrirBuscaPlaud}
+                className="flex w-fit items-center gap-1.5 rounded-xl border border-border px-3.5 py-2 text-[13px] font-semibold text-muted hover:bg-accent-soft hover:text-fg"
+              >
+                <Mic className="h-3.5 w-3.5" strokeWidth={2} />
+                Vincular gravação Plaud
+              </button>
+
+              {sessaoEditando.plaud_gravacao_id && (
+                <div>
+                  <button
+                    type="button"
+                    onClick={carregarTranscricao}
+                    className="text-[13px] font-semibold text-accent-dark hover:underline"
+                  >
+                    {transcricaoAberta ? "Ocultar transcrição (Plaud)" : "Ver transcrição completa (Plaud)"}
+                  </button>
+                  {transcricaoAberta && gravacaoVinculada && (
+                    <div className="mt-2 max-h-64 overflow-y-auto rounded-xl border border-border p-3">
+                      {gravacaoVinculada.transcricao ? (
+                        <TranscricaoChat texto={gravacaoVinculada.transcricao} />
+                      ) : (
+                        <p className="text-[13px] text-muted">Sem transcrição disponível pra essa gravação.</p>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {erro && <p className="text-[13px] font-semibold text-red-600">{erro}</p>}
+
+          <div className="flex items-center justify-between gap-4 pt-1">
+            {sessaoEditando ? (
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={marcarNaoCompareceu}
+                  disabled={salvando}
+                  className="text-[13.5px] font-semibold text-muted hover:underline disabled:opacity-60"
+                >
+                  Não compareceu
+                </button>
+                <button
+                  type="button"
+                  onClick={handleCancelarClick}
+                  disabled={salvando}
+                  className="flex items-center gap-1 text-[13.5px] font-semibold text-red-600 hover:underline disabled:opacity-60"
+                >
+                  <X className="h-3.5 w-3.5" strokeWidth={2.5} />
+                  Cancelar sessão
+                </button>
+              </div>
+            ) : (
+              <span />
+            )}
+            <button
+              type="submit"
+              disabled={salvando}
+              className="rounded-xl bg-accent px-5 py-2.5 text-[14.5px] font-bold text-white transition-colors hover:bg-accent-dark disabled:opacity-60"
+            >
+              {salvando ? "Salvando..." : sessaoEditando ? "Salvar alterações" : "Criar sessão"}
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal open={!!bloqueando} onClose={() => setBloqueando(null)} title="Bloquear horário">
+        {bloqueando && (
+          <form onSubmit={criarBloqueio} className="flex flex-col gap-4">
+            <p className="text-[13.5px] text-muted">
+              {formatDiaSemanaCurto(diaISO)}, {formatDiaMesCurto(diaISO)} às {bloqueando.hora}
+            </p>
+            <div className="flex flex-col">
+              <label htmlFor="duracao-bloqueio" className="mb-1.5 text-sm font-semibold">
+                Duração (min)
+              </label>
+              <input
+                id="duracao-bloqueio"
+                type="number"
+                min={10}
+                step={5}
+                required
+                value={duracaoBloqueio}
+                onChange={(e) => setDuracaoBloqueio(e.target.value)}
+                className="rounded-xl border-[1.5px] border-border bg-[var(--color-accent-soft)] px-3 py-2.5 text-[14.5px] outline-none focus:border-accent"
+              />
+            </div>
+            <div className="flex flex-col">
+              <label htmlFor="motivo-bloqueio" className="mb-1.5 text-sm font-semibold">
+                Motivo (opcional)
+              </label>
+              <input
+                id="motivo-bloqueio"
+                type="text"
+                value={motivoBloqueio}
+                onChange={(e) => setMotivoBloqueio(e.target.value)}
+                placeholder="Ex: compromisso pessoal"
+                className="rounded-xl border-[1.5px] border-border bg-[var(--color-accent-soft)] px-3 py-2.5 text-[14.5px] outline-none focus:border-accent"
+              />
+            </div>
+            <div className="flex justify-end pt-1">
+              <button
+                type="submit"
+                disabled={salvando}
+                className="flex items-center gap-1.5 rounded-xl bg-accent px-5 py-2.5 text-[14.5px] font-bold text-white transition-colors hover:bg-accent-dark disabled:opacity-60"
+              >
+                <Lock className="h-3.5 w-3.5" strokeWidth={2.25} />
+                {salvando ? "Bloqueando..." : "Bloquear horário"}
+              </button>
+            </div>
+          </form>
+        )}
+      </Modal>
+
+      <Modal open={!!pendente} onClose={() => setPendente(null)} title={pendente?.titulo ?? ""}>
+        {pendente && (
+          <div className="flex flex-col gap-4">
+            <p className="text-[14.5px]">{pendente.mensagem}</p>
+            <div className="flex flex-col gap-2 sm:flex-row sm:justify-end">
+              <button
+                type="button"
+                onClick={() => setPendente(null)}
+                className="rounded-xl border border-border px-4 py-2.5 text-[13.5px] font-bold text-fg transition-colors hover:bg-accent-soft"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const acao = pendente.executar;
+                  setPendente(null);
+                  acao(false);
+                }}
+                className="rounded-xl border border-border px-4 py-2.5 text-[13.5px] font-bold text-fg transition-colors hover:bg-accent-soft"
+              >
+                Salvar sem notificar
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const acao = pendente.executar;
+                  setPendente(null);
+                  acao(true);
+                }}
+                className="rounded-xl bg-accent px-4 py-2.5 text-[13.5px] font-bold text-white transition-colors hover:bg-accent-dark"
+              >
+                Salvar e notificar
+              </button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      <Modal open={modalPlaudAberto} onClose={() => setModalPlaudAberto(false)} title="Vincular gravação Plaud">
+        {gravacoesDisponiveis.length === 0 ? (
+          <p className="text-[13.5px] text-muted">
+            Nenhuma gravação disponível ainda. Configure o Zap no Zapier (Configurações → Plaud) e grave
+            uma consulta pela Plaud pra ela aparecer aqui.
+          </p>
+        ) : (
+          <ul className="flex flex-col gap-2">
+            {gravacoesDisponiveis.map((g) => (
+              <li key={g.id}>
+                <button
+                  type="button"
+                  onClick={() => vincularPlaud(g.id)}
+                  disabled={vinculandoGravacao}
+                  className="w-full rounded-xl border border-border p-3 text-left text-[13.5px] hover:bg-accent-soft disabled:opacity-60"
+                >
+                  <div className="truncate font-bold">
+                    {g.titulo || (g.gravado_em ? formatDataHoraBrasilia(g.gravado_em) : formatDataHoraBrasilia(g.recebido_em))}
+                  </div>
+                  {g.titulo && (
+                    <div className="text-[12px] text-muted">
+                      {g.gravado_em ? formatDataHoraBrasilia(g.gravado_em) : formatDataHoraBrasilia(g.recebido_em)}
+                    </div>
+                  )}
+                  <div className="mt-1 truncate text-muted">
+                    {g.resumo ? textoSimples(g.resumo) : "Sem resumo disponível."}
+                  </div>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Modal>
+    </>
+  );
+}

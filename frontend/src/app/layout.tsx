@@ -1,0 +1,87 @@
+import { ClerkProvider } from "@clerk/nextjs";
+import { ptBR } from "@clerk/localizations";
+import type { Metadata, Viewport } from "next";
+import { Inter, Playfair_Display } from "next/font/google";
+import { PwaRegister } from "@/components/PwaRegister";
+import "./globals.css";
+
+const inter = Inter({
+  variable: "--font-inter",
+  subsets: ["latin"],
+  weight: ["400", "500", "600", "700", "800"],
+});
+
+// Só usada no nome/logo do sidebar (texto grande) — em tamanho pequeno essa fonte
+// serifada fica difícil de ler, então o corpo do site inteiro usa a Inter.
+const playfairDisplay = Playfair_Display({
+  variable: "--font-playfair",
+  subsets: ["latin"],
+  weight: "700",
+});
+
+export const metadata: Metadata = {
+  title: "Consultório Psicologia",
+  description: "Painel de agendamento e gestão do consultório",
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: "default",
+    title: "Consultório Psicologia",
+  },
+  icons: {
+    apple: "/apple-touch-icon.png",
+  },
+};
+
+export const viewport: Viewport = {
+  themeColor: "#18181b",
+};
+
+const themeInitScript = `
+(function () {
+  var saved = localStorage.getItem('theme');
+  var prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+  var isDark = saved ? saved === 'dark' : prefersDark;
+  document.documentElement.classList.toggle('dark', isDark);
+})();
+`;
+
+export default function RootLayout({
+  children,
+}: Readonly<{
+  children: React.ReactNode;
+}>) {
+  return (
+    <html lang="pt-BR" className={`${inter.variable} ${playfairDisplay.variable} h-full`} suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
+      </head>
+      <body className="min-h-full flex antialiased" suppressHydrationWarning>
+        <ClerkProvider
+          localization={ptBR}
+          appearance={{
+            variables: {
+              colorPrimary: "#27272a",
+              colorBackground: "#ffffff",
+              colorForeground: "#18181b",
+              colorMutedForeground: "#71717a",
+              colorInput: "#ffffff",
+              colorInputForeground: "#18181b",
+              colorBorder: "#e4e4e7",
+              colorDanger: "#dc2626",
+              borderRadius: "14px",
+              fontFamily: "var(--font-inter), sans-serif",
+            },
+            elements: {
+              card: "border border-[#e4e4e7] shadow-md",
+              headerTitle: "hidden",
+              headerSubtitle: "hidden",
+            },
+          }}
+        >
+          <PwaRegister />
+          {children}
+        </ClerkProvider>
+      </body>
+    </html>
+  );
+}

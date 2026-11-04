@@ -1,0 +1,1929 @@
+import asyncio
+import json
+import logging
+import secrets
+from collections import deque
+from contextlib import asynccontextmanager
+from time import monotonic
+from datetime import date, datetime, time
+from zoneinfo import ZoneInfo
+
+import asyncpg
+from fastapi import Depends, FastAPI, HTTPException, Request, Response, status
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import RedirectResponse
+import anthropic
+from google import genai
+from google.genai import types as genai_types
+from pydantic import BaseModel, EmailStr
+
+from app import agendamento_publico, anamnese, auth, bot, db, evolution, google_calendar, ia, icloud_calendar, lembretes, notificacoes, plaud, reengajamento, reservas
+from app.config import settings
+
+logger = logging.getLogger(__name__)
+BRASILIA = ZoneInfo("America/Sao_Paulo")
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    await db.connect()
+    tarefa_lembretes = asyncio.create_task(lembretes.loop_lembretes())
+    tarefa_holds = asyncio.create_task(reservas.loop_expiracao_holds())
+    tarefa_google_sync = asyncio.create_task(google_calendar.loop_sincronizacao())
+    tarefa_icloud_sync = asyncio.create_task(icloud_calendar.loop_sincronizacao())
+    tarefa_reengajamento = asyncio.create_task(reengajamento.loop_reengajamento())
+    yield
+    tarefa_lembretes.cancel()
+    tarefa_holds.cancel()
+    tarefa_google_sync.cancel()
+    tarefa_icloud_sync.cancel()
+    tarefa_reengajamento.cancel()
+    await db.disconnect()
+
+
+app = FastAPI(title="Bot de Agendamento — API", lifespan=lifespan)
+
+app.include_router(agendamento_publico.router)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        "http://localhost:3000",
+    ],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+def set_session_cookie(response: Response, profissional_id: int) -> None:
+    token = auth.criar_token(profissional_id)
+    response.set_cookie(
+        key=auth.COOKIE_NAME,
+        value=token,
+        httponly=True,
+        # cross-site (Vercel + backend em outro domínio) só aceita cookie com SameSite=None,
+        # que por sua vez exige Secure=True — local sem Docker usa Lax/http normalmente
+        samesite="none" if settings.cookie_cross_site else "lax",
+        secure=settings.cookie_cross_site,
+        max_age=int(auth.EXPIRES_IN.total_seconds()),
+        path="/",
+    )
+
+
+@app.get("/health")
+async def health():
+    async with db.pool.acquire() as conn:
+        await conn.execute("SELECT 1")
+    return {"status": "ok"}
+
+
+class SignupBody(BaseModel):
+    nome: str
+    email: EmailStr
+    senha: str
+
+
+class LoginBody(BaseModel):
+    email: EmailStr
+    senha: str
+
+
+@app.post("/auth/signup", status_code=status.HTTP_201_CREATED)
+async def signup(body: SignupBody, response: Response):
+    async with db.pool.acquire() as conn:
+        existente = await conn.fetchval("SELECT id FROM profissionais WHERE email = $1", body.email)
+        if existente:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="E-mail já cadastrado")
+
+        profissional_id = await conn.fetchval(
+            """
+            INSERT INTO profissionais (nome, email, senha_hash)
+            VALUES ($1, $2, $3)
+            RETURNING id
+            """,
+            body.nome, body.email, auth.hash_senha(body.senha),
+        )
+
+    set_session_cookie(response, profissional_id)
+    return {"id": profissional_id, "nome": body.nome, "email": body.email}
+
+
+@app.post("/auth/login")
+async def login(body: LoginBody, response: Response):
+    async with db.pool.acquire() as conn:
+        row = await conn.fetchrow(
+            "SELECT id, nome, senha_hash FROM profissionais WHERE email = $1", body.email
+        )
+    if row is None or not auth.verificar_senha(body.senha, row["senha_hash"]):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="E-mail ou senha inválidos")
+
+    set_session_cookie(response, row["id"])
+    return {"id": row["id"], "nome": row["nome"], "email": body.email}
+
+
+@app.post("/auth/logout")
+async def logout(response: Response):
+    response.delete_cookie(auth.COOKIE_NAME, path="/")
+    return {"status": "ok"}
+
+
+class EsqueciSenhaBody(BaseModel):
+    email: EmailStr
+
+
+class RedefinirSenhaBody(BaseModel):
+    token: str
+    nova_senha: str
+
+
+@app.post("/auth/esqueci-senha", status_code=status.HTTP_204_NO_CONTENT)
+async def esqueci_senha(body: EsqueciSenhaBody):
+    import resend
+    from datetime import timedelta
+
+    resend.api_key = settings.resend_api_key
+    async with db.pool.acquire() as conn:
+        row = await conn.fetchrow(
+            "SELECT id, nome FROM profissionais WHERE email = $1", body.email
+        )
+    if row is None:
+        return  # não revela se o e-mail existe
+
+    token = secrets.token_urlsafe(32)
+    expira_em = datetime.now(BRASILIA) + timedelta(hours=2)
+    async with db.pool.acquire() as conn:
+        await conn.execute(
+            """
+            INSERT INTO reset_senha_tokens (token, profissional_id, expira_em)
+            VALUES ($1, $2, $3)
+            """,
+            token, row["id"], expira_em,
+        )
+
+    link = f"{settings.frontend_url}/redefinir-senha?token={token}"
+    resend.Emails.send({
+        "from": "Consultório <noreply@nexosystem.online>",
+        "to": body.email,
+        "subject": "Redefinição de senha",
+        "html": f"""
+        <p>Olá, {row['nome']}!</p>
+        <p>Clique no link abaixo para redefinir sua senha. O link expira em 2 horas.</p>
+        <p><a href="{link}">{link}</a></p>
+        <p>Se você não solicitou isso, ignore este e-mail.</p>
+        """,
+    })
+
+
+@app.post("/auth/redefinir-senha", status_code=status.HTTP_204_NO_CONTENT)
+async def redefinir_senha(body: RedefinirSenhaBody):
+    if len(body.nova_senha) < 6:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Senha deve ter no mínimo 6 caracteres")
+
+    async with db.pool.acquire() as conn:
+        row = await conn.fetchrow(
+            """
+            SELECT profissional_id, expira_em, usado
+            FROM reset_senha_tokens
+            WHERE token = $1
+            """,
+            body.token,
+        )
+        if row is None or row["usado"] or row["expira_em"] < datetime.now(BRASILIA):
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Link inválido ou expirado")
+
+        await conn.execute(
+            "UPDATE profissionais SET senha_hash = $1 WHERE id = $2",
+            auth.hash_senha(body.nova_senha), row["profissional_id"],
+        )
+        await conn.execute(
+            "UPDATE reset_senha_tokens SET usado = TRUE WHERE token = $1", body.token
+        )
+
+
+@app.get("/auth/me")
+async def me(profissional_id: int = Depends(auth.get_current_profissional_id)):
+    async with db.pool.acquire() as conn:
+        row = await conn.fetchrow(
+            "SELECT id, nome, email, slug, plaud_webhook_token, valor_consulta, nome_secretaria "
+            "FROM profissionais WHERE id = $1",
+            profissional_id,
+        )
+    return dict(row)
+
+
+class ConfigBotBody(BaseModel):
+    nome_secretaria: str | None = None
+    valor_consulta: float | None = None
+
+
+@app.patch("/auth/me/config-bot")
+async def atualizar_config_bot(
+    body: ConfigBotBody, profissional_id: int = Depends(auth.get_current_profissional_id)
+):
+    async with db.pool.acquire() as conn:
+        row = await conn.fetchrow(
+            "UPDATE profissionais SET nome_secretaria = $1, valor_consulta = $2 WHERE id = $3 "
+            "RETURNING nome_secretaria, valor_consulta",
+            body.nome_secretaria, body.valor_consulta, profissional_id,
+        )
+    return dict(row)
+
+
+class LocalBody(BaseModel):
+    nome: str
+    endereco: str | None = None
+
+
+@app.get("/locais")
+async def listar_locais(profissional_id: int = Depends(auth.get_current_profissional_id)):
+    async with db.pool.acquire() as conn:
+        rows = await conn.fetch(
+            "SELECT id, nome, endereco, criado_em FROM locais WHERE profissional_id = $1 ORDER BY nome",
+            profissional_id,
+        )
+    return [dict(row) for row in rows]
+
+
+@app.post("/locais", status_code=status.HTTP_201_CREATED)
+async def criar_local(body: LocalBody, profissional_id: int = Depends(auth.get_current_profissional_id)):
+    async with db.pool.acquire() as conn:
+        row = await conn.fetchrow(
+            """
+            INSERT INTO locais (profissional_id, nome, endereco)
+            VALUES ($1, $2, $3)
+            RETURNING id, nome, endereco, criado_em
+            """,
+            profissional_id, body.nome, body.endereco,
+        )
+    return dict(row)
+
+
+@app.delete("/locais/{local_id}")
+async def excluir_local(local_id: int, profissional_id: int = Depends(auth.get_current_profissional_id)):
+    async with db.pool.acquire() as conn:
+        try:
+            resultado = await conn.execute(
+                "DELETE FROM locais WHERE id = $1 AND profissional_id = $2", local_id, profissional_id
+            )
+        except asyncpg.exceptions.ForeignKeyViolationError:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Não é possível excluir: existem sessões ou pessoas na lista de espera vinculadas a esse local.",
+            )
+    if resultado == "DELETE 0":
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Local não encontrado")
+    return {"status": "excluido"}
+
+
+class RegraHorarioBody(BaseModel):
+    local_id: int
+    dias_semana: list[int]
+    hora_inicio: time
+    hora_fim: time
+
+
+@app.get("/regras-horario")
+async def listar_regras_horario(profissional_id: int = Depends(auth.get_current_profissional_id)):
+    async with db.pool.acquire() as conn:
+        rows = await conn.fetch(
+            """
+            SELECT r.id, r.local_id, l.nome AS local_nome, r.dia_semana,
+                   r.hora_inicio, r.hora_fim, r.ativo
+            FROM regras_horario r
+            JOIN locais l ON l.id = r.local_id
+            WHERE r.profissional_id = $1
+            ORDER BY l.nome, r.dia_semana, r.hora_inicio
+            """,
+            profissional_id,
+        )
+    return [dict(row) for row in rows]
+
+
+@app.post("/regras-horario", status_code=status.HTTP_201_CREATED)
+async def criar_regra_horario(
+    body: RegraHorarioBody, profissional_id: int = Depends(auth.get_current_profissional_id)
+):
+    dias = sorted(set(body.dias_semana))
+    if not dias:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Selecione ao menos um dia")
+    if any(not (0 <= dia <= 6) for dia in dias):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="dia_semana deve ser entre 0 e 6")
+    if body.hora_inicio >= body.hora_fim:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="hora_inicio deve ser antes de hora_fim")
+
+    async with db.pool.acquire() as conn:
+        local = await conn.fetchval(
+            "SELECT id FROM locais WHERE id = $1 AND profissional_id = $2", body.local_id, profissional_id
+        )
+        if local is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Local não encontrado")
+
+        async with conn.transaction():
+            rows = [
+                await conn.fetchrow(
+                    """
+                    INSERT INTO regras_horario (profissional_id, local_id, dia_semana, hora_inicio, hora_fim)
+                    VALUES ($1, $2, $3, $4, $5)
+                    RETURNING id, local_id, dia_semana, hora_inicio, hora_fim, ativo
+                    """,
+                    profissional_id, body.local_id, dia, body.hora_inicio, body.hora_fim,
+                )
+                for dia in dias
+            ]
+    return [dict(row) for row in rows]
+
+
+@app.delete("/regras-horario/{regra_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def remover_regra_horario(
+    regra_id: int, profissional_id: int = Depends(auth.get_current_profissional_id)
+):
+    async with db.pool.acquire() as conn:
+        result = await conn.execute(
+            "DELETE FROM regras_horario WHERE id = $1 AND profissional_id = $2", regra_id, profissional_id
+        )
+    if result == "DELETE 0":
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Regra não encontrada")
+
+
+@app.get("/pacientes")
+async def listar_pacientes(profissional_id: int = Depends(auth.get_current_profissional_id)):
+    async with db.pool.acquire() as conn:
+        rows = await conn.fetch(
+            """
+            SELECT p.id, p.nome, p.telefone, p.email, p.data_nascimento, p.tipo_atendimento, p.tipo_procedimento, p.status, p.criado_em,
+                   p.consentimento_lgpd, p.consentimento_lgpd_data, p.tags, p.anotacoes,
+                   prox.data_hora AS proxima_sessao
+            FROM pacientes p
+            LEFT JOIN LATERAL (
+                SELECT data_hora FROM sessoes
+                WHERE paciente_id = p.id AND status NOT IN ('cancelada', 'reservado') AND data_hora >= now()
+                ORDER BY data_hora ASC
+                LIMIT 1
+            ) prox ON true
+            WHERE p.profissional_id = $1
+            ORDER BY p.nome
+            """,
+            profissional_id,
+        )
+    return [dict(row) for row in rows]
+
+
+# se mudar/remover 'neuromodulacao' aqui, atualiza também
+# anamnese.PROCEDIMENTOS_COM_ANAMNESE — não é derivado automaticamente daqui
+TIPOS_PROCEDIMENTO = (
+    "consulta_psicologica",
+    "avaliacao_neuropsicologica",
+    "plano_neurodesenvolvimento",
+    "plano_casal",
+    "plano_terapeutico",
+    "neuromodulacao",
+    # legado — não oferecido mais como opção nova no cadastro, mas mantido válido
+    # aqui porque pacientes já cadastrados usam esse valor
+    "terapia",
+)
+
+
+class PacienteBody(BaseModel):
+    nome: str
+    telefone: str
+    email: EmailStr | None = None
+    data_nascimento: date | None = None
+    tipo_atendimento: str = "individual"
+    tipo_procedimento: str
+    consentimento_lgpd: bool = False
+    tags: list[str] = []
+
+
+class PacienteUpdateBody(BaseModel):
+    nome: str | None = None
+    telefone: str | None = None
+    email: EmailStr | None = None
+    data_nascimento: date | None = None
+    tipo_atendimento: str | None = None
+    tipo_procedimento: str | None = None
+    status: str | None = None
+    consentimento_lgpd: bool | None = None
+    tags: list[str] | None = None
+    anotacoes: str | None = None
+
+
+@app.post("/pacientes", status_code=status.HTTP_201_CREATED)
+async def criar_paciente(body: PacienteBody, profissional_id: int = Depends(auth.get_current_profissional_id)):
+    if body.tipo_atendimento not in ("individual", "casal"):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="tipo_atendimento inválido")
+    if body.tipo_procedimento not in TIPOS_PROCEDIMENTO:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="tipo_procedimento inválido")
+    if not body.consentimento_lgpd:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Consentimento LGPD é obrigatório pra cadastrar um paciente",
+        )
+
+    async with db.pool.acquire() as conn:
+        existente = await conn.fetchval(
+            "SELECT id FROM pacientes WHERE profissional_id = $1 AND telefone = $2",
+            profissional_id, body.telefone,
+        )
+        if existente:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT, detail="Já existe um paciente com esse telefone"
+            )
+
+        row = await conn.fetchrow(
+            """
+            INSERT INTO pacientes (
+                profissional_id, nome, telefone, email, data_nascimento, tipo_atendimento, tipo_procedimento,
+                consentimento_lgpd, consentimento_lgpd_data, tags
+            )
+            VALUES ($1, $2, $3, $4, $5, $6, $7, true, now(), $8)
+            RETURNING id, nome, telefone, email, data_nascimento, tipo_atendimento, tipo_procedimento, status, criado_em,
+                      consentimento_lgpd, consentimento_lgpd_data, tags, anotacoes
+            """,
+            profissional_id, body.nome, body.telefone, body.email, body.data_nascimento,
+            body.tipo_atendimento, body.tipo_procedimento, body.tags,
+        )
+    return dict(row)
+
+
+@app.patch("/pacientes/{paciente_id}")
+async def editar_paciente(
+    paciente_id: int,
+    body: PacienteUpdateBody,
+    profissional_id: int = Depends(auth.get_current_profissional_id),
+):
+    if body.tipo_atendimento is not None and body.tipo_atendimento not in ("individual", "casal"):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="tipo_atendimento inválido")
+    if body.tipo_procedimento is not None and body.tipo_procedimento not in TIPOS_PROCEDIMENTO:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="tipo_procedimento inválido")
+    if body.status is not None and body.status not in ("ativo", "inativo"):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="status inválido")
+
+    async with db.pool.acquire() as conn:
+        atual = await conn.fetchval(
+            "SELECT id FROM pacientes WHERE id = $1 AND profissional_id = $2", paciente_id, profissional_id
+        )
+        if atual is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Paciente não encontrado")
+
+        if body.telefone is not None:
+            duplicado = await conn.fetchval(
+                "SELECT id FROM pacientes WHERE profissional_id = $1 AND telefone = $2 AND id <> $3",
+                profissional_id, body.telefone, paciente_id,
+            )
+            if duplicado:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT, detail="Já existe um paciente com esse telefone"
+                )
+
+        row = await conn.fetchrow(
+            """
+            UPDATE pacientes SET
+                nome = COALESCE($1, nome),
+                telefone = COALESCE($2, telefone),
+                email = COALESCE($3, email),
+                tipo_atendimento = COALESCE($4, tipo_atendimento),
+                tipo_procedimento = COALESCE($5, tipo_procedimento),
+                status = COALESCE($6, status),
+                consentimento_lgpd = COALESCE($9, consentimento_lgpd),
+                consentimento_lgpd_data = CASE
+                    WHEN $9 = true AND consentimento_lgpd_data IS NULL THEN now()
+                    ELSE consentimento_lgpd_data
+                END,
+                data_nascimento = COALESCE($10, data_nascimento),
+                tags = COALESCE($11, tags),
+                anotacoes = COALESCE($12, anotacoes)
+            WHERE id = $7 AND profissional_id = $8
+            RETURNING id, nome, telefone, email, data_nascimento, tipo_atendimento, tipo_procedimento, status, criado_em,
+                      consentimento_lgpd, consentimento_lgpd_data, tags, anotacoes
+            """,
+            body.nome, body.telefone, body.email, body.tipo_atendimento, body.tipo_procedimento, body.status,
+            paciente_id, profissional_id, body.consentimento_lgpd, body.data_nascimento,
+            body.tags, body.anotacoes,
+        )
+    return dict(row)
+
+
+@app.delete("/pacientes/{paciente_id}")
+async def excluir_paciente(paciente_id: int, profissional_id: int = Depends(auth.get_current_profissional_id)):
+    # profissionais.telefone/nome não têm proteção de FK como locais tinham (sessões e
+    # anamnese referenciam paciente_id com ON DELETE CASCADE) — excluir um paciente já
+    # apaga as sessões e anamneses dele junto. O aviso disso fica a cargo do frontend
+    # (confirmação antes de chamar esse endpoint), não do backend.
+    async with db.pool.acquire() as conn:
+        resultado = await conn.execute(
+            "DELETE FROM pacientes WHERE id = $1 AND profissional_id = $2", paciente_id, profissional_id
+        )
+    if resultado == "DELETE 0":
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Paciente não encontrado")
+    return {"status": "excluido"}
+
+
+@app.get("/pacientes/{paciente_id}")
+async def obter_paciente(paciente_id: int, profissional_id: int = Depends(auth.get_current_profissional_id)):
+    async with db.pool.acquire() as conn:
+        row = await conn.fetchrow(
+            """
+            SELECT p.id, p.nome, p.telefone, p.email, p.data_nascimento, p.tipo_atendimento, p.tipo_procedimento,
+                   p.status, p.criado_em, p.consentimento_lgpd, p.consentimento_lgpd_data, p.tags, p.anotacoes,
+                   prox.data_hora AS proxima_sessao
+            FROM pacientes p
+            LEFT JOIN LATERAL (
+                SELECT data_hora FROM sessoes
+                WHERE paciente_id = p.id AND status NOT IN ('cancelada', 'reservado') AND data_hora >= now()
+                ORDER BY data_hora ASC
+                LIMIT 1
+            ) prox ON true
+            WHERE p.id = $1 AND p.profissional_id = $2
+            """,
+            paciente_id, profissional_id,
+        )
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Paciente não encontrado")
+    return dict(row)
+
+
+@app.get("/pacientes/{paciente_id}/sessoes")
+async def listar_sessoes_paciente(paciente_id: int, profissional_id: int = Depends(auth.get_current_profissional_id)):
+    async with db.pool.acquire() as conn:
+        paciente = await conn.fetchval(
+            "SELECT id FROM pacientes WHERE id = $1 AND profissional_id = $2", paciente_id, profissional_id
+        )
+        if paciente is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Paciente não encontrado")
+
+        rows = await conn.fetch(
+            """
+            SELECT s.id, s.data_hora, s.duracao_minutos, s.modalidade, s.status, s.observacoes,
+                   l.nome AS local_nome
+            FROM sessoes s
+            JOIN locais l ON l.id = s.local_id
+            WHERE s.paciente_id = $1 AND s.profissional_id = $2
+            ORDER BY s.data_hora DESC
+            """,
+            paciente_id, profissional_id,
+        )
+    return [dict(row) for row in rows]
+
+
+@app.get("/pacientes/{paciente_id}/gravacoes-plaud")
+async def listar_gravacoes_plaud_paciente(
+    paciente_id: int, profissional_id: int = Depends(auth.get_current_profissional_id)
+):
+    async with db.pool.acquire() as conn:
+        paciente = await conn.fetchval(
+            "SELECT id FROM pacientes WHERE id = $1 AND profissional_id = $2", paciente_id, profissional_id
+        )
+    if paciente is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Paciente não encontrado")
+    return await plaud.listar_por_paciente(profissional_id, paciente_id)
+
+
+@app.get("/pacientes-anamnese")
+async def listar_pacientes_anamnese(profissional_id: int = Depends(auth.get_current_profissional_id)):
+    async with db.pool.acquire() as conn:
+        rows = await conn.fetch(
+            """
+            SELECT p.id, p.nome, p.telefone, ar.enviado_em, ar.respondido_em
+            FROM pacientes p
+            LEFT JOIN anamnese_respostas ar ON ar.paciente_id = p.id
+            WHERE p.profissional_id = $1
+              AND p.tipo_procedimento = ANY($2::text[])
+            ORDER BY p.nome
+            """,
+            profissional_id, list(anamnese.PROCEDIMENTOS_COM_ANAMNESE),
+        )
+    return [dict(row) for row in rows]
+
+
+@app.get("/pacientes/{paciente_id}/anamnese")
+async def obter_anamnese_paciente(
+    paciente_id: int, profissional_id: int = Depends(auth.get_current_profissional_id)
+):
+    async with db.pool.acquire() as conn:
+        existe = await conn.fetchval(
+            "SELECT id FROM pacientes WHERE id = $1 AND profissional_id = $2", paciente_id, profissional_id
+        )
+        if existe is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Paciente não encontrado")
+
+        linha = await conn.fetchrow(
+            "SELECT tipo_formulario, respostas, enviado_em, respondido_em FROM anamnese_respostas WHERE paciente_id = $1",
+            paciente_id,
+        )
+    if linha is None:
+        return None
+    resultado = dict(linha)
+    resultado["respostas"] = json.loads(resultado["respostas"]) if resultado["respostas"] else None
+    return resultado
+
+
+@app.get("/sessoes/hoje")
+async def listar_sessoes_hoje(profissional_id: int = Depends(auth.get_current_profissional_id)):
+    async with db.pool.acquire() as conn:
+        rows = await conn.fetch(
+            """
+            SELECT s.id, s.data_hora, s.duracao_minutos, s.modalidade, s.status,
+                   p.nome AS paciente_nome, l.nome AS local_nome
+            FROM sessoes s
+            JOIN pacientes p ON p.id = s.paciente_id
+            JOIN locais l ON l.id = s.local_id
+            WHERE s.profissional_id = $1
+              AND s.data_hora::date = CURRENT_DATE
+              AND s.status NOT IN ('cancelada', 'reservado')
+            ORDER BY s.data_hora
+            """,
+            profissional_id,
+        )
+    return [dict(row) for row in rows]
+
+
+@app.get("/sessoes")
+async def listar_sessoes_periodo(
+    inicio: date,
+    fim: date,
+    profissional_id: int = Depends(auth.get_current_profissional_id),
+):
+    async with db.pool.acquire() as conn:
+        rows = await conn.fetch(
+            """
+            SELECT s.id, s.data_hora, s.duracao_minutos, s.modalidade, s.status, s.observacoes,
+                   s.paciente_id, p.nome AS paciente_nome, l.id AS local_id, l.nome AS local_nome,
+                   pg.id AS plaud_gravacao_id
+            FROM sessoes s
+            JOIN pacientes p ON p.id = s.paciente_id
+            JOIN locais l ON l.id = s.local_id
+            LEFT JOIN plaud_gravacoes pg ON pg.sessao_id = s.id
+            WHERE s.profissional_id = $1
+              AND s.data_hora::date BETWEEN $2::date AND $3::date
+              AND s.status NOT IN ('cancelada', 'reservado')
+            ORDER BY s.data_hora
+            """,
+            profissional_id, inicio, fim,
+        )
+    return [dict(row) for row in rows]
+
+
+class GravacaoManualBody(BaseModel):
+    titulo: str | None = None
+    transcricao: str | None = None
+    resumo: str | None = None
+    gravado_em: str | None = None
+
+
+@app.post("/plaud/gravacoes/manual")
+async def criar_gravacao_manual(
+    body: GravacaoManualBody,
+    profissional_id: int = Depends(auth.get_current_profissional_id),
+):
+    if not body.transcricao and not body.resumo:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Preencha pelo menos a transcrição ou o resumo.",
+        )
+    gravado_em_dt = None
+    if body.gravado_em:
+        try:
+            gravado_em_dt = datetime.fromisoformat(body.gravado_em.replace("Z", "+00:00"))
+        except ValueError:
+            pass
+
+    payload_bruto = {
+        "titulo": body.titulo,
+        "transcricao": body.transcricao,
+        "resumo": body.resumo,
+        "gravado_em": body.gravado_em,
+        "origem": "manual",
+    }
+
+    async with db.pool.acquire() as conn:
+        gravacao_id = await conn.fetchval(
+            """
+            INSERT INTO plaud_gravacoes (profissional_id, transcricao, resumo, titulo, gravado_em, payload_bruto)
+            VALUES ($1, $2, $3, $4, $5, $6::jsonb)
+            RETURNING id
+            """,
+            profissional_id, body.transcricao, body.resumo, body.titulo,
+            gravado_em_dt, json.dumps(payload_bruto),
+        )
+    return {"status": "criado", "gravacao_id": gravacao_id}
+
+
+@app.get("/plaud/gravacoes-disponiveis")
+async def listar_gravacoes_disponiveis(profissional_id: int = Depends(auth.get_current_profissional_id)):
+    return await plaud.listar_disponiveis(profissional_id)
+
+
+@app.get("/plaud/gravacoes")
+async def listar_todas_gravacoes_plaud(profissional_id: int = Depends(auth.get_current_profissional_id)):
+    return await plaud.listar_todas(profissional_id)
+
+
+@app.get("/plaud/gravacoes/{gravacao_id}")
+async def obter_gravacao_plaud(
+    gravacao_id: int, profissional_id: int = Depends(auth.get_current_profissional_id)
+):
+    gravacao = await plaud.obter_gravacao(profissional_id, gravacao_id)
+    if gravacao is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Gravação não encontrada")
+    return gravacao
+
+
+@app.delete("/plaud/gravacoes/{gravacao_id}")
+async def excluir_gravacao_plaud(
+    gravacao_id: int, profissional_id: int = Depends(auth.get_current_profissional_id)
+):
+    excluida = await plaud.excluir_gravacao(profissional_id, gravacao_id)
+    if not excluida:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Gravação não encontrada")
+    return {"status": "excluida"}
+
+
+class AtualizarTituloGravacaoBody(BaseModel):
+    titulo: str
+
+
+@app.patch("/plaud/gravacoes/{gravacao_id}/titulo")
+async def atualizar_titulo_gravacao_plaud(
+    gravacao_id: int,
+    body: AtualizarTituloGravacaoBody,
+    profissional_id: int = Depends(auth.get_current_profissional_id),
+):
+    atualizado = await plaud.atualizar_titulo(profissional_id, gravacao_id, body.titulo)
+    if not atualizado:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Gravação não encontrada")
+    return {"status": "atualizado"}
+
+
+class VincularGravacaoBody(BaseModel):
+    sessao_id: int
+
+
+class VincularManualBody(BaseModel):
+    paciente_id: int
+
+
+@app.patch("/plaud/gravacoes/{gravacao_id}/vincular")
+async def vincular_gravacao_plaud(
+    gravacao_id: int,
+    body: VincularGravacaoBody,
+    profissional_id: int = Depends(auth.get_current_profissional_id),
+):
+    gravacao = await plaud.vincular_a_sessao(profissional_id, gravacao_id, body.sessao_id)
+    if gravacao is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Gravação não encontrada")
+    return {"status": "vinculada"}
+
+
+@app.post("/plaud/gravacoes/{gravacao_id}/identificar-paciente-manual")
+async def identificar_paciente_manual_plaud(
+    gravacao_id: int,
+    body: VincularManualBody,
+    profissional_id: int = Depends(auth.get_current_profissional_id),
+):
+    """Retorna o mesmo formato de /extrair-paciente, mas com paciente já escolhido pelo usuário."""
+    async with db.pool.acquire() as conn:
+        gravacao = await conn.fetchrow(
+            "SELECT id, gravado_em, recebido_em FROM plaud_gravacoes WHERE id = $1 AND profissional_id = $2",
+            gravacao_id, profissional_id,
+        )
+        if gravacao is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Gravação não encontrada")
+        paciente = await conn.fetchrow(
+            "SELECT id, nome, data_nascimento FROM pacientes WHERE id = $1 AND profissional_id = $2",
+            body.paciente_id, profissional_id,
+        )
+        if paciente is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Paciente não encontrado")
+    referencia = gravacao["gravado_em"] or gravacao["recebido_em"]
+    sessao = await plaud.buscar_sessao_para_vincular(profissional_id, body.paciente_id, referencia)
+    return {
+        "paciente_id": paciente["id"],
+        "paciente_nome": paciente["nome"],
+        "sessao_id": sessao["id"] if sessao else None,
+        "sessao_data_hora": sessao["data_hora"].isoformat() if sessao else None,
+        "nome": paciente["nome"],
+        "data_nascimento": paciente["data_nascimento"].isoformat() if paciente["data_nascimento"] else None,
+    }
+
+
+@app.post("/plaud/gravacoes/{gravacao_id}/texto-curto")
+async def gerar_texto_curto_plaud(
+    gravacao_id: int, profissional_id: int = Depends(auth.get_current_profissional_id)
+):
+    if not settings.anthropic_api_key:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="IA ainda não está configurada (falta a chave da API da Anthropic).",
+        )
+    gravacao = await plaud.obter_gravacao(profissional_id, gravacao_id)
+    if gravacao is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Gravação não encontrada")
+    if not gravacao["transcricao"]:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Essa gravação ainda não tem transcrição"
+        )
+    try:
+        texto_curto = await ia.gerar_texto_curto(gravacao["transcricao"])
+    except anthropic.APIError:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Não foi possível gerar o texto agora, tenta de novo",
+        )
+    await plaud.salvar_texto_curto(profissional_id, gravacao_id, texto_curto)
+    return {"texto_curto": texto_curto}
+
+
+@app.post("/plaud/gravacoes/{gravacao_id}/extrair-paciente")
+async def extrair_dados_paciente_plaud(
+    gravacao_id: int, profissional_id: int = Depends(auth.get_current_profissional_id)
+):
+    if not settings.anthropic_api_key:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="IA ainda não está configurada (falta a chave da API da Anthropic).",
+        )
+    gravacao = await plaud.obter_gravacao(profissional_id, gravacao_id)
+    if gravacao is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Gravação não encontrada")
+    if not gravacao["transcricao"]:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Essa gravação ainda não tem transcrição"
+        )
+
+    async with db.pool.acquire() as conn:
+        pacientes_rows = await conn.fetch(
+            "SELECT id, nome FROM pacientes WHERE profissional_id = $1 AND status = 'ativo'",
+            profissional_id,
+        )
+    pacientes = [dict(r) for r in pacientes_rows]
+
+    try:
+        dados = await ia.extrair_dados_paciente(gravacao["transcricao"], pacientes)
+    except anthropic.APIError:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Não foi possível analisar agora, tenta de novo",
+        )
+
+    if dados["paciente_id"] is None:
+        return {"paciente_id": None, "paciente_nome": None, "sessao_id": None,
+                "sessao_data_hora": None, "nome": dados["nome"], "data_nascimento": dados["data_nascimento"]}
+
+    paciente_nome = next((p["nome"] for p in pacientes if p["id"] == dados["paciente_id"]), None)
+    referencia = gravacao["gravado_em"] or gravacao["recebido_em"]
+    sessao = await plaud.buscar_sessao_para_vincular(profissional_id, dados["paciente_id"], referencia)
+    return {
+        "paciente_id": dados["paciente_id"],
+        "paciente_nome": paciente_nome,
+        "sessao_id": sessao["id"] if sessao else None,
+        "sessao_data_hora": sessao["data_hora"] if sessao else None,
+        "nome": None,
+        "data_nascimento": None,
+    }
+
+
+@app.get("/sessoes/dias")
+async def listar_dias_com_sessao(
+    inicio: date,
+    fim: date,
+    profissional_id: int = Depends(auth.get_current_profissional_id),
+):
+    """Datas (sem hora) que têm pelo menos uma sessão não-cancelada nesse período —
+    usado pra marcar no calendário quais dias têm agenda, sem precisar trazer os
+    detalhes de cada sessão."""
+    async with db.pool.acquire() as conn:
+        rows = await conn.fetch(
+            """
+            SELECT DISTINCT s.data_hora::date AS dia
+            FROM sessoes s
+            WHERE s.profissional_id = $1
+              AND s.data_hora::date BETWEEN $2::date AND $3::date
+              AND s.status NOT IN ('cancelada', 'reservado')
+            ORDER BY dia
+            """,
+            profissional_id, inicio, fim,
+        )
+    return [row["dia"].isoformat() for row in rows]
+
+
+@app.get("/bloqueios")
+async def listar_bloqueios(
+    inicio: date,
+    fim: date,
+    profissional_id: int = Depends(auth.get_current_profissional_id),
+):
+    async with db.pool.acquire() as conn:
+        rows = await conn.fetch(
+            """
+            SELECT id, local_id, data_inicio, data_fim, motivo, google_event_id, provavel_paciente_nome
+            FROM bloqueios_horario
+            WHERE profissional_id = $1
+              AND data_inicio::date <= $3 AND data_fim::date >= $2
+            ORDER BY data_inicio
+            """,
+            profissional_id, inicio, fim,
+        )
+    return [dict(row) for row in rows]
+
+
+class BloqueioBody(BaseModel):
+    data_inicio: datetime
+    data_fim: datetime
+    motivo: str | None = None
+    local_id: int | None = None
+
+
+@app.post("/bloqueios", status_code=status.HTTP_201_CREATED)
+async def criar_bloqueio(
+    body: BloqueioBody, profissional_id: int = Depends(auth.get_current_profissional_id)
+):
+    if body.data_inicio >= body.data_fim:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="data_inicio deve ser antes de data_fim")
+
+    async with db.pool.acquire() as conn:
+        if body.local_id is not None:
+            local = await conn.fetchval(
+                "SELECT id FROM locais WHERE id = $1 AND profissional_id = $2", body.local_id, profissional_id
+            )
+            if local is None:
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Local não encontrado")
+
+        row = await conn.fetchrow(
+            """
+            INSERT INTO bloqueios_horario (profissional_id, local_id, data_inicio, data_fim, motivo)
+            VALUES ($1, $2, $3, $4, $5)
+            RETURNING id, local_id, data_inicio, data_fim, motivo, google_event_id
+            """,
+            profissional_id, body.local_id, body.data_inicio, body.data_fim, body.motivo,
+        )
+    return dict(row)
+
+
+@app.delete("/bloqueios/{bloqueio_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def remover_bloqueio(
+    bloqueio_id: int, profissional_id: int = Depends(auth.get_current_profissional_id)
+):
+    async with db.pool.acquire() as conn:
+        resultado = await conn.execute(
+            "DELETE FROM bloqueios_horario WHERE id = $1 AND profissional_id = $2",
+            bloqueio_id, profissional_id,
+        )
+    if resultado == "DELETE 0":
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Bloqueio não encontrado")
+
+
+class SessaoBody(BaseModel):
+    paciente_id: int
+    local_id: int
+    data_hora: datetime
+    duracao_minutos: int = 50
+    modalidade: str = "presencial"
+    observacoes: str | None = None
+
+
+class SessaoUpdateBody(BaseModel):
+    paciente_id: int | None = None
+    local_id: int | None = None
+    data_hora: datetime | None = None
+    duracao_minutos: int | None = None
+    modalidade: str | None = None
+    observacoes: str | None = None
+    status: str | None = None
+    notificar: bool = True
+
+
+def _gerar_link_teleconsulta() -> str:
+    return f"https://meet.jit.si/consulta-{secrets.token_urlsafe(9)}"
+
+
+async def _validar_paciente_e_local(conn, profissional_id: int, paciente_id: int, local_id: int):
+    paciente = await conn.fetchval(
+        "SELECT id FROM pacientes WHERE id = $1 AND profissional_id = $2", paciente_id, profissional_id
+    )
+    if paciente is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Paciente não encontrado")
+    local = await conn.fetchval(
+        "SELECT id FROM locais WHERE id = $1 AND profissional_id = $2", local_id, profissional_id
+    )
+    if local is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Local não encontrado")
+
+
+async def _buscar_info_notificacao(conn, profissional_id: int, paciente_id: int, local_id: int):
+    paciente = await conn.fetchrow(
+        "SELECT nome, email, telefone, tipo_procedimento, data_nascimento FROM pacientes WHERE id = $1",
+        paciente_id,
+    )
+    local = await conn.fetchrow("SELECT nome FROM locais WHERE id = $1", local_id)
+    profissional = await conn.fetchrow(
+        "SELECT nome, whatsapp_instance FROM profissionais WHERE id = $1", profissional_id
+    )
+    return paciente, local, profissional
+
+
+@app.post("/sessoes", status_code=status.HTTP_201_CREATED)
+async def criar_sessao(body: SessaoBody, profissional_id: int = Depends(auth.get_current_profissional_id)):
+    if body.modalidade not in ("presencial", "teleconsulta"):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="modalidade inválida")
+
+    link_teleconsulta = _gerar_link_teleconsulta() if body.modalidade == "teleconsulta" else None
+
+    async with db.pool.acquire() as conn:
+        await _validar_paciente_e_local(conn, profissional_id, body.paciente_id, body.local_id)
+        try:
+            row = await conn.fetchrow(
+                """
+                INSERT INTO sessoes (profissional_id, paciente_id, local_id, data_hora, duracao_minutos, modalidade, observacoes, link_teleconsulta)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+                RETURNING id, data_hora, data_hora_fim, duracao_minutos, modalidade, status, observacoes, link_teleconsulta
+                """,
+                profissional_id, body.paciente_id, body.local_id, body.data_hora,
+                body.duracao_minutos, body.modalidade, body.observacoes, link_teleconsulta,
+            )
+        except asyncpg.exceptions.ExclusionViolationError:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Já existe uma sessão nesse horário para esse local",
+            )
+
+        paciente, local, profissional = await _buscar_info_notificacao(
+            conn, profissional_id, body.paciente_id, body.local_id
+        )
+
+    await notificacoes.enviar_email_sessao(
+        tipo="confirmacao",
+        paciente_email=paciente["email"],
+        paciente_nome=paciente["nome"],
+        profissional_nome=profissional["nome"],
+        data_hora=row["data_hora"],
+        duracao_minutos=row["duracao_minutos"],
+        local_nome=local["nome"],
+        modalidade=row["modalidade"],
+        link_teleconsulta=row["link_teleconsulta"],
+    )
+
+    await anamnese.enviar_anamnese(
+        paciente_id=body.paciente_id,
+        paciente_email=paciente["email"],
+        paciente_telefone=paciente["telefone"],
+        paciente_nome=paciente["nome"],
+        tipo_procedimento=paciente["tipo_procedimento"],
+        data_nascimento=paciente["data_nascimento"],
+        whatsapp_instance=profissional["whatsapp_instance"],
+    )
+
+    google_event_id = await google_calendar.sincronizar_sessao_para_google(
+        profissional_id, row["id"], paciente["nome"], local["nome"],
+        row["data_hora"], row["data_hora_fim"], row["observacoes"], None,
+    )
+    if google_event_id:
+        async with db.pool.acquire() as conn:
+            await conn.execute(
+                "UPDATE sessoes SET google_event_id = $1 WHERE id = $2", google_event_id, row["id"]
+            )
+
+    return dict(row)
+
+
+@app.post("/sessoes/{sessao_id}/confirmar-por-whatsapp")
+async def confirmar_sessao_por_whatsapp(
+    sessao_id: int, profissional_id: int = Depends(auth.get_current_profissional_id)
+):
+    """Manda uma mensagem de confirmação por WhatsApp pro paciente — pensado pro caso da
+    profissional ter marcado a consulta por telefone e querer registrar o agendamento também
+    por lá, no mesmo padrão que o bot usa quando agenda pelo chat."""
+    async with db.pool.acquire() as conn:
+        info = await conn.fetchrow(
+            """
+            SELECT s.data_hora, p.nome AS paciente_nome, p.telefone, l.nome AS local_nome,
+                   pr.nome AS profissional_nome, pr.nome_secretaria, pr.valor_consulta, pr.whatsapp_instance
+            FROM sessoes s
+            JOIN pacientes p ON p.id = s.paciente_id
+            JOIN locais l ON l.id = s.local_id
+            JOIN profissionais pr ON pr.id = s.profissional_id
+            WHERE s.id = $1 AND s.profissional_id = $2
+            """,
+            sessao_id, profissional_id,
+        )
+    if info is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Sessão não encontrada")
+    if not info["whatsapp_instance"]:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="WhatsApp do bot não está conectado"
+        )
+
+    quem_fala = f"aqui é {info['nome_secretaria']}, secretária" if info["nome_secretaria"] else "aqui é a secretária"
+    data_formatada = info["data_hora"].astimezone(BRASILIA).strftime("%d/%m/%Y às %H:%M")
+    valor_frase = f" O valor da consulta é R$ {info['valor_consulta']:.2f}." if info["valor_consulta"] is not None else ""
+
+    texto = (
+        f"Oi, {info['paciente_nome']}, {quem_fala} de {info['profissional_nome']}. Acabamos de nos "
+        "falar por telefone e estou enviando essa mensagem apenas para registrar o agendamento da "
+        f"consulta por aqui também. Ficou marcado dia {data_formatada}, em {info['local_nome']}. "
+        f"Bloqueei o horário na agenda para você.{valor_frase} Caso tenha algum imprevisto, peço que "
+        "nos avise com 48 horas de antecedência, ok?"
+    )
+
+    try:
+        await evolution.enviar_mensagem_proativa(info["whatsapp_instance"], info["telefone"], texto)
+    except Exception:
+        logger.exception("Falha ao enviar confirmação por WhatsApp (sessao_id=%s)", sessao_id)
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="Não foi possível enviar agora, tenta de novo")
+
+    return {"status": "enviado"}
+
+
+@app.patch("/sessoes/{sessao_id}")
+async def editar_sessao(
+    sessao_id: int,
+    body: SessaoUpdateBody,
+    profissional_id: int = Depends(auth.get_current_profissional_id),
+):
+    if body.modalidade is not None and body.modalidade not in ("presencial", "teleconsulta"):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="modalidade inválida")
+    if body.status is not None and body.status not in (
+        "confirmada", "cancelada", "concluida", "nao_compareceu",
+    ):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="status inválido")
+
+    async with db.pool.acquire() as conn:
+        atual = await conn.fetchrow(
+            "SELECT paciente_id, local_id, google_event_id, modalidade, link_teleconsulta, status FROM sessoes WHERE id = $1 AND profissional_id = $2",
+            sessao_id, profissional_id,
+        )
+        if atual is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Sessão não encontrada")
+
+        if body.paciente_id is not None or body.local_id is not None:
+            await _validar_paciente_e_local(
+                conn,
+                profissional_id,
+                body.paciente_id or atual["paciente_id"],
+                body.local_id or atual["local_id"],
+            )
+
+        nova_modalidade = body.modalidade or atual["modalidade"]
+        novo_link_teleconsulta = None
+        if nova_modalidade == "teleconsulta" and not atual["link_teleconsulta"]:
+            novo_link_teleconsulta = _gerar_link_teleconsulta()
+
+        try:
+            row = await conn.fetchrow(
+                """
+                UPDATE sessoes SET
+                    paciente_id = COALESCE($1, paciente_id),
+                    local_id = COALESCE($2, local_id),
+                    data_hora = COALESCE($3, data_hora),
+                    duracao_minutos = COALESCE($4, duracao_minutos),
+                    modalidade = COALESCE($5, modalidade),
+                    observacoes = COALESCE($6, observacoes),
+                    status = COALESCE($7, status),
+                    link_teleconsulta = COALESCE($10, link_teleconsulta)
+                WHERE id = $8 AND profissional_id = $9
+                RETURNING id, data_hora, data_hora_fim, duracao_minutos, modalidade, status, observacoes, link_teleconsulta
+                """,
+                body.paciente_id, body.local_id, body.data_hora, body.duracao_minutos,
+                body.modalidade, body.observacoes, body.status, sessao_id, profissional_id,
+                novo_link_teleconsulta,
+            )
+        except asyncpg.exceptions.ExclusionViolationError:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Já existe uma sessão nesse horário para esse local",
+            )
+
+        tipo_notificacao = None
+        if body.notificar:
+            if body.status == "cancelada":
+                tipo_notificacao = "cancelamento"
+            elif body.data_hora is not None:
+                tipo_notificacao = "reagendamento"
+
+        paciente = local = profissional = None
+        if row is not None:
+            paciente, local, profissional = await _buscar_info_notificacao(
+                conn,
+                profissional_id,
+                body.paciente_id or atual["paciente_id"],
+                body.local_id or atual["local_id"],
+            )
+
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Sessão não encontrada")
+
+    if body.status == "cancelada" and atual["status"] != "cancelada":
+        await reservas.checar_lista_espera(
+            profissional_id, body.local_id or atual["local_id"], row["data_hora"], row["duracao_minutos"]
+        )
+
+    if tipo_notificacao:
+        await notificacoes.enviar_email_sessao(
+            tipo=tipo_notificacao,
+            paciente_email=paciente["email"],
+            paciente_nome=paciente["nome"],
+            profissional_nome=profissional["nome"],
+            data_hora=row["data_hora"],
+            duracao_minutos=row["duracao_minutos"],
+            local_nome=local["nome"],
+            modalidade=row["modalidade"],
+            link_teleconsulta=row["link_teleconsulta"],
+        )
+
+    if row["status"] == "cancelada":
+        if atual["google_event_id"]:
+            await google_calendar.remover_evento_google(profissional_id, atual["google_event_id"])
+    else:
+        novo_event_id = await google_calendar.sincronizar_sessao_para_google(
+            profissional_id, row["id"], paciente["nome"], local["nome"],
+            row["data_hora"], row["data_hora_fim"], row["observacoes"], atual["google_event_id"],
+        )
+        if novo_event_id and novo_event_id != atual["google_event_id"]:
+            async with db.pool.acquire() as conn:
+                await conn.execute(
+                    "UPDATE sessoes SET google_event_id = $1 WHERE id = $2", novo_event_id, row["id"]
+                )
+
+    return dict(row)
+
+
+@app.get("/dashboard/stats")
+async def dashboard_stats(profissional_id: int = Depends(auth.get_current_profissional_id)):
+    async with db.pool.acquire() as conn:
+        consultas_hoje = await conn.fetchval(
+            """
+            SELECT count(*) FROM sessoes
+            WHERE profissional_id = $1 AND data_hora::date = CURRENT_DATE AND status NOT IN ('cancelada', 'reservado')
+            """,
+            profissional_id,
+        )
+        pacientes_ativos = await conn.fetchval(
+            "SELECT count(*) FROM pacientes WHERE profissional_id = $1 AND status = 'ativo'",
+            profissional_id,
+        )
+        novos_pacientes_30d = await conn.fetchval(
+            """
+            SELECT count(*) FROM pacientes
+            WHERE profissional_id = $1 AND criado_em >= now() - interval '30 days'
+            """,
+            profissional_id,
+        )
+        sessoes_mes = await conn.fetchval(
+            """
+            SELECT count(*) FROM sessoes
+            WHERE profissional_id = $1
+                AND status NOT IN ('cancelada', 'reservado')
+                AND date_trunc('month', data_hora AT TIME ZONE 'America/Sao_Paulo')
+                    = date_trunc('month', now() AT TIME ZONE 'America/Sao_Paulo')
+            """,
+            profissional_id,
+        )
+    return {
+        "consultas_hoje": consultas_hoje,
+        "pacientes_ativos": pacientes_ativos,
+        "novos_pacientes_30d": novos_pacientes_30d,
+        "sessoes_mes": sessoes_mes,
+    }
+
+
+PERIODOS_VALIDOS = (1, 7, 30, 90)
+
+
+@app.get("/dashboard/analytics")
+async def dashboard_analytics(
+    dias: int = 30, profissional_id: int = Depends(auth.get_current_profissional_id)
+):
+    if dias not in PERIODOS_VALIDOS:
+        dias = 30
+
+    async with db.pool.acquire() as conn:
+        cutoff = await conn.fetchval(
+            """
+            SELECT CASE WHEN $1 = 1
+                THEN date_trunc('day', now() AT TIME ZONE 'America/Sao_Paulo') AT TIME ZONE 'America/Sao_Paulo'
+                ELSE now() - make_interval(days => $1)
+            END
+            """,
+            dias,
+        )
+
+        por_dia_semana = await conn.fetch(
+            """
+            SELECT dia.dia_semana, COALESCE(count(s.id), 0) AS total
+            FROM generate_series(0, 6) AS dia(dia_semana)
+            LEFT JOIN sessoes s
+                ON EXTRACT(DOW FROM s.data_hora AT TIME ZONE 'America/Sao_Paulo') = dia.dia_semana
+                AND s.profissional_id = $1
+                AND s.status NOT IN ('cancelada', 'reservado')
+                AND s.data_hora >= $2
+            GROUP BY dia.dia_semana
+            ORDER BY dia.dia_semana
+            """,
+            profissional_id,
+            cutoff,
+        )
+        por_modalidade = await conn.fetch(
+            """
+            SELECT modalidade, count(*) AS total FROM sessoes
+            WHERE profissional_id = $1 AND status NOT IN ('cancelada', 'reservado') AND data_hora >= $2
+            GROUP BY modalidade
+            """,
+            profissional_id,
+            cutoff,
+        )
+        por_status = await conn.fetch(
+            """
+            SELECT status, count(*) AS total FROM sessoes
+            WHERE profissional_id = $1 AND data_hora >= $2
+            GROUP BY status
+            """,
+            profissional_id,
+            cutoff,
+        )
+        novos_pacientes = await conn.fetch(
+            """
+            SELECT semana.inicio::date AS semana_inicio, COALESCE(count(p.id), 0) AS total
+            FROM generate_series(
+                date_trunc('week', $2 AT TIME ZONE 'America/Sao_Paulo'),
+                date_trunc('week', now() AT TIME ZONE 'America/Sao_Paulo'),
+                interval '1 week'
+            ) AS semana(inicio)
+            LEFT JOIN pacientes p
+                ON date_trunc('week', p.criado_em AT TIME ZONE 'America/Sao_Paulo') = semana.inicio
+                AND p.profissional_id = $1
+            GROUP BY semana.inicio
+            ORDER BY semana.inicio
+            """,
+            profissional_id,
+            cutoff,
+        )
+
+    modalidade_counts = {"presencial": 0, "teleconsulta": 0}
+    for r in por_modalidade:
+        modalidade_counts[r["modalidade"]] = r["total"]
+
+    status_counts = {"confirmada": 0, "concluida": 0, "cancelada": 0}
+    for r in por_status:
+        status_counts[r["status"]] = r["total"]
+
+    return {
+        "sessoes_por_dia_semana": [
+            {"dia_semana": r["dia_semana"], "total": r["total"]} for r in por_dia_semana
+        ],
+        "sessoes_por_modalidade": modalidade_counts,
+        "sessoes_por_status": status_counts,
+        "novos_pacientes_por_semana": [
+            {"semana_inicio": r["semana_inicio"].isoformat(), "total": r["total"]}
+            for r in novos_pacientes
+        ],
+        "periodo_dias": dias,
+    }
+
+
+LABELS_PROCEDIMENTO = {
+    "consulta_psicologica": "Consulta psicológica",
+    "avaliacao_neuropsicologica": "Avaliação neuropsicológica (5 sessões)",
+    "plano_neurodesenvolvimento": "Plano de acompanhamento - transtornos do neurodesenvolvimento (4 sessões)",
+    "plano_casal": "Plano de acompanhamento para casal (6 sessões individuais)",
+    "plano_terapeutico": "Plano de acompanhamento terapêutico (8 sessões)",
+    "neuromodulacao": "Neuromodulação",
+    "terapia": "Terapia",  # legado
+}
+
+
+class AnamneseRespostaBody(BaseModel):
+    respostas: dict
+
+
+@app.get("/anamnese/{token}")
+async def obter_anamnese_publica(token: str):
+    async with db.pool.acquire() as conn:
+        linha = await conn.fetchrow(
+            """
+            SELECT ar.tipo_formulario, ar.respondido_em, p.nome AS paciente_nome
+            FROM anamnese_respostas ar
+            JOIN pacientes p ON p.id = ar.paciente_id
+            WHERE ar.token = $1
+            """,
+            token,
+        )
+    if linha is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Link inválido")
+    return {
+        "paciente_nome": linha["paciente_nome"],
+        "tipo_formulario": linha["tipo_formulario"],
+        "respondido": linha["respondido_em"] is not None,
+    }
+
+
+@app.post("/anamnese/{token}")
+async def responder_anamnese_publica(token: str, body: AnamneseRespostaBody):
+    async with db.pool.acquire() as conn:
+        atual = await conn.fetchrow(
+            "SELECT respondido_em FROM anamnese_respostas WHERE token = $1", token
+        )
+        if atual is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Link inválido")
+        if atual["respondido_em"] is not None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT, detail="Esse formulário já foi respondido"
+            )
+
+        await conn.execute(
+            "UPDATE anamnese_respostas SET respostas = $1::jsonb, respondido_em = now() WHERE token = $2",
+            json.dumps(body.respostas), token,
+        )
+    return {"ok": True}
+
+
+@app.post("/plaud/webhook/{token}")
+async def receber_webhook_plaud(token: str, request: Request):
+    async with db.pool.acquire() as conn:
+        profissional_id = await conn.fetchval(
+            "SELECT id FROM profissionais WHERE plaud_webhook_token = $1", token
+        )
+    if profissional_id is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Token inválido")
+
+    payload = await request.json()
+    gravacao_id = await plaud.processar_webhook(profissional_id, payload)
+    return {"status": "recebido", "gravacao_id": gravacao_id}
+
+
+class ChatMensagem(BaseModel):
+    role: str
+    content: str
+
+
+class AssistenteChatBody(BaseModel):
+    mensagem: str
+    paciente_id: int | None = None
+    historico: list[ChatMensagem] = []
+
+
+@app.post("/assistente/chat")
+async def assistente_chat(
+    body: AssistenteChatBody, profissional_id: int = Depends(auth.get_current_profissional_id)
+):
+    system_prompt = (
+        "Você é um assistente de apoio para uma psicóloga que usa um sistema de gestão de "
+        "pacientes. Responda em português, de forma breve e profissional."
+    )
+
+    if body.paciente_id is not None:
+        async with db.pool.acquire() as conn:
+            paciente = await conn.fetchrow(
+                """
+                SELECT nome, tipo_atendimento, tipo_procedimento, status
+                FROM pacientes WHERE id = $1 AND profissional_id = $2
+                """,
+                body.paciente_id, profissional_id,
+            )
+            if paciente is None:
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Paciente não encontrado")
+
+            sessoes = await conn.fetch(
+                """
+                SELECT s.data_hora, s.status, s.modalidade, s.observacoes, l.nome AS local_nome
+                FROM sessoes s
+                JOIN locais l ON l.id = s.local_id
+                WHERE s.paciente_id = $1 AND s.profissional_id = $2
+                ORDER BY s.data_hora DESC
+                LIMIT 10
+                """,
+                body.paciente_id, profissional_id,
+            )
+
+        procedimento_label = LABELS_PROCEDIMENTO.get(paciente["tipo_procedimento"], "não definido")
+        contexto_sessoes = "\n".join(
+            f"- {s['data_hora'].strftime('%d/%m/%Y %H:%M')} ({s['status']}, {s['modalidade']} em "
+            f"{s['local_nome']})" + (f": {s['observacoes']}" if s["observacoes"] else "")
+            for s in sessoes
+        ) or "Nenhuma sessão registrada ainda."
+
+        system_prompt += (
+            f"\n\nVocê está conversando sobre o paciente {paciente['nome']}. "
+            f"Tipo de atendimento: {paciente['tipo_atendimento']}. "
+            f"Tipo de procedimento: {procedimento_label}. "
+            f"Status: {paciente['status']}.\n"
+            f"Histórico de sessões (mais recentes primeiro):\n{contexto_sessoes}"
+        )
+
+    if not settings.gemini_api_key:
+        return {
+            "resposta": (
+                "Assistente de IA ainda não está configurado (falta a chave da API do Gemini). "
+                "Assim que a chave for adicionada, esta tela passa a responder de verdade."
+            )
+        }
+
+    papel = {"user": "user", "assistant": "model"}
+    client = genai.Client(api_key=settings.gemini_api_key)
+    contents = [
+        genai_types.Content(role=papel.get(m.role, "user"), parts=[genai_types.Part.from_text(text=m.content)])
+        for m in body.historico
+    ]
+    contents.append(genai_types.Content(role="user", parts=[genai_types.Part.from_text(text=body.mensagem)]))
+
+    resposta = await client.aio.models.generate_content(
+        model="gemini-flash-latest",
+        contents=contents,
+        config=genai_types.GenerateContentConfig(system_instruction=system_prompt),
+    )
+    return {"resposta": resposta.text or ""}
+
+
+class BotSimularBody(BaseModel):
+    telefone_paciente: str
+    mensagem: str
+    historico: list[ChatMensagem] = []
+
+
+@app.post("/bot/simular")
+async def bot_simular(
+    body: BotSimularBody, profissional_id: int = Depends(auth.get_current_profissional_id)
+):
+    historico = [{"role": m.role, "content": m.content} for m in body.historico]
+    resultado = await bot.processar_mensagem(
+        profissional_id, body.telefone_paciente, body.mensagem, historico
+    )
+    return resultado
+
+
+HISTORICO_MAX_MENSAGENS = evolution.HISTORICO_MAX_MENSAGENS
+
+# Lock por paciente: garante que duas mensagens do mesmo telefone nunca sejam
+# processadas em paralelo (a Evolution API às vezes dispara webhooks quase
+# simultâneos) — sem isso, duas requisições concorrentes podem ler o mesmo
+# histórico e uma sobrescrever o turno da outra ao salvar.
+_locks_conversa: dict[str, asyncio.Lock] = {}
+
+
+def _lock_da_conversa(profissional_id: int, telefone_paciente: str) -> asyncio.Lock:
+    chave = f"{profissional_id}:{telefone_paciente}"
+    if chave not in _locks_conversa:
+        _locks_conversa[chave] = asyncio.Lock()
+    return _locks_conversa[chave]
+
+
+# Teto de mensagens por número: um paciente real nunca manda isso, mas uma conta automática (ou
+# um loop) manda, e cada mensagem respondida é uma chamada paga à IA.
+LIMITE_MENSAGENS_POR_JANELA = 30
+JANELA_LIMITE_SEGUNDOS = 600
+_mensagens_recentes: dict[str, deque] = {}
+
+
+def _excedeu_limite_de_mensagens(telefone: str) -> bool:
+    agora = monotonic()
+    fila = _mensagens_recentes.setdefault(telefone, deque())
+    while fila and agora - fila[0] > JANELA_LIMITE_SEGUNDOS:
+        fila.popleft()
+    if len(fila) >= LIMITE_MENSAGENS_POR_JANELA:
+        return True
+    fila.append(agora)
+    return False
+
+
+def _extrair_mensagem_whatsapp(
+    payload: dict,
+) -> tuple[str | None, str | None, bool, str | None, str | None]:
+    """Extrai (remoteJid, texto, from_me, message_id, push_name) de um webhook da Evolution API.
+
+    O formato exato de aninhamento varia entre versões da Evolution API — tenta as
+    duas variações documentadas antes de desistir.
+    """
+    dados = payload.get("data") or {}
+    push_name = dados.get("pushName")
+
+    # variação A: data.key / data.message.conversation
+    chave = dados.get("key")
+    mensagem_obj = dados.get("message")
+
+    # variação B: data.message.key / data.message.message.conversation
+    if chave is None and isinstance(mensagem_obj, dict):
+        chave = mensagem_obj.get("key")
+        mensagem_obj = mensagem_obj.get("message")
+
+    if not isinstance(chave, dict) or not isinstance(mensagem_obj, dict):
+        return None, None, False, None, push_name
+
+    remote_jid = chave.get("remoteJid")
+    from_me = bool(chave.get("fromMe"))
+    message_id = chave.get("id")
+    texto = (
+        mensagem_obj.get("conversation")
+        or (mensagem_obj.get("extendedTextMessage") or {}).get("text")
+    )
+    return remote_jid, texto, from_me, message_id, push_name
+
+
+@app.post("/webhook/whatsapp")
+async def webhook_whatsapp(request: Request):
+    payload = await request.json()
+
+    if payload.get("event") not in ("messages.upsert", "MESSAGES_UPSERT"):
+        return {"status": "ignorado"}
+
+    instance = payload.get("instance")
+    remote_jid, texto, from_me, message_id, push_name = _extrair_mensagem_whatsapp(payload)
+    # trunca pro limite da coluna (VARCHAR(100)) e trata string vazia como "sem nome"
+    push_name = (push_name or "").strip()[:100] or None
+
+    if not instance or from_me or not remote_jid or not texto:
+        return {"status": "ignorado"}
+
+    # Grupos, listas de transmissão, status e canais não são pacientes. Sem esse filtro o bot
+    # respondia a cada mensagem de grupo (visto em produção: ~400 chamadas pagas por dia vindas
+    # de 2 grupos de promoção em que o número estava).
+    if remote_jid.endswith(("@g.us", "@broadcast", "@newsletter")):
+        return {"status": "ignorado_nao_individual"}
+
+    telefone_paciente = remote_jid.split("@")[0]
+
+    if message_id:
+        async with db.pool.acquire() as conn:
+            inserida = await conn.fetchval(
+                """
+                INSERT INTO whatsapp_mensagens_processadas (message_id)
+                VALUES ($1)
+                ON CONFLICT (message_id) DO NOTHING
+                RETURNING message_id
+                """,
+                message_id,
+            )
+        if inserida is None:
+            # a Evolution API às vezes reenvia o mesmo evento de webhook — sem isso,
+            # o bot respondia a mesma mensagem mais de uma vez (visto em produção)
+            logger.info("Mensagem duplicada ignorada: %s", message_id)
+            return {"status": "duplicado"}
+
+    if settings.bot_telefones_permitidos:
+        permitidos = {t.strip() for t in settings.bot_telefones_permitidos.split(",") if t.strip()}
+        if telefone_paciente not in permitidos:
+            logger.info("Mensagem ignorada (modo teste, número fora da lista): %s", telefone_paciente)
+            return {"status": "ignorado_modo_teste"}
+
+    if _excedeu_limite_de_mensagens(telefone_paciente):
+        logger.warning("Mensagem ignorada (limite de mensagens por número excedido): %s", telefone_paciente)
+        return {"status": "ignorado_limite"}
+
+    async with db.pool.acquire() as conn:
+        profissional_id = await conn.fetchval(
+            "SELECT id FROM profissionais WHERE whatsapp_instance = $1", instance
+        )
+    if profissional_id is None:
+        logger.warning("Webhook recebido para instância desconhecida: %s", instance)
+        return {"status": "instancia_desconhecida"}
+
+    # Trava por paciente: se duas mensagens do mesmo telefone chegarem quase juntas
+    # (a Evolution API às vezes dispara webhooks assim), processa uma de cada vez —
+    # senão as duas leriam o mesmo histórico e uma sobrescreveria o turno da outra.
+    async with _lock_da_conversa(profissional_id, telefone_paciente):
+        async with db.pool.acquire() as conn:
+            linha = await conn.fetchrow(
+                "SELECT historico FROM bot_conversas WHERE profissional_id = $1 AND telefone_paciente = $2",
+                profissional_id, telefone_paciente,
+            )
+            historico = json.loads(linha["historico"]) if linha else []
+
+        try:
+            resultado = await bot.processar_mensagem(profissional_id, telefone_paciente, texto, historico)
+        except Exception:
+            logger.exception("Erro processando mensagem do bot (telefone=%s)", telefone_paciente)
+            return {"status": "erro"}
+
+        resposta = resultado.get("resposta") or ""
+        novo_historico = (
+            historico + [{"role": "user", "content": texto}, {"role": "assistant", "content": resposta}]
+        )[-HISTORICO_MAX_MENSAGENS:]
+
+        async with db.pool.acquire() as conn:
+            await conn.execute(
+                """
+                INSERT INTO bot_conversas (profissional_id, telefone_paciente, nome_whatsapp, historico, atualizado_em)
+                VALUES ($1, $2, $3, $4::jsonb, now())
+                ON CONFLICT (profissional_id, telefone_paciente)
+                DO UPDATE SET
+                    historico = $4::jsonb,
+                    nome_whatsapp = COALESCE($3, bot_conversas.nome_whatsapp),
+                    atualizado_em = now(),
+                    nudge_enviado = false
+                """,
+                profissional_id, telefone_paciente, push_name, json.dumps(novo_historico),
+            )
+
+    if resposta:
+        partes = [p.strip() for p in resposta.split("[NOVA_MENSAGEM]") if p.strip()]
+        for i, parte in enumerate(partes):
+            try:
+                await evolution.enviar_mensagem_texto(instance, telefone_paciente, parte)
+                if i < len(partes) - 1:
+                    await asyncio.sleep(1.5)
+            except Exception:
+                logger.exception("Erro enviando resposta via Evolution API (telefone=%s)", telefone_paciente)
+
+    return {"status": "ok"}
+
+
+@app.get("/google/conectar")
+async def google_conectar(profissional_id: int = Depends(auth.get_current_profissional_id)):
+    url = google_calendar.montar_url_autorizacao(profissional_id)
+    return RedirectResponse(url)
+
+
+@app.get("/google/callback")
+async def google_callback(code: str, state: str):
+    profissional_id = int(state)
+    tokens = await google_calendar.trocar_code_por_tokens(code)
+    await google_calendar.salvar_conexao(profissional_id, tokens)
+    return RedirectResponse(f"{settings.frontend_url}/configuracoes?google=conectado")
+
+
+@app.get("/whatsapp/status")
+async def whatsapp_status(profissional_id: int = Depends(auth.get_current_profissional_id)):
+    async with db.pool.acquire() as conn:
+        instance = await conn.fetchval(
+            "SELECT whatsapp_instance FROM profissionais WHERE id = $1", profissional_id
+        )
+    if not instance:
+        return {"estado": "sem_instancia", "conectado": False}
+    state = await evolution.connection_state(instance)
+    return {"estado": state, "conectado": state == "open", "instancia": instance}
+
+
+@app.get("/whatsapp/qrcode")
+async def whatsapp_qrcode(profissional_id: int = Depends(auth.get_current_profissional_id)):
+    async with db.pool.acquire() as conn:
+        instance = await conn.fetchval(
+            "SELECT whatsapp_instance FROM profissionais WHERE id = $1", profissional_id
+        )
+    if not instance:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Instância não configurada")
+    qr = await evolution.get_qrcode(instance)
+    if not qr:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="QR code não disponível agora")
+    return {"qrcode": qr}
+
+
+@app.get("/google/status")
+async def google_status(profissional_id: int = Depends(auth.get_current_profissional_id)):
+    conectado = await google_calendar.conexao_ativa(profissional_id)
+    return {"conectado": conectado}
+
+
+@app.post("/google/sincronizar")
+async def google_sincronizar(profissional_id: int = Depends(auth.get_current_profissional_id)):
+    return await google_calendar.puxar_eventos_do_google(profissional_id)
+
+
+class IcloudConectarBody(BaseModel):
+    apple_id: str
+    senha_app: str
+
+
+@app.post("/icloud/conectar")
+async def icloud_conectar(
+    body: IcloudConectarBody, profissional_id: int = Depends(auth.get_current_profissional_id)
+):
+    try:
+        calendar_url = await icloud_calendar.testar_conexao(body.apple_id, body.senha_app)
+    except Exception:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Não foi possível conectar — confira o Apple ID e a senha de app.",
+        )
+    await icloud_calendar.salvar_conexao(profissional_id, body.apple_id, body.senha_app, calendar_url)
+    return {"status": "conectado"}
+
+
+@app.get("/icloud/status")
+async def icloud_status(profissional_id: int = Depends(auth.get_current_profissional_id)):
+    conexao = await icloud_calendar.obter_conexao(profissional_id)
+    return {"conectado": conexao is not None}
+
+
+@app.post("/icloud/sincronizar")
+async def icloud_sincronizar(profissional_id: int = Depends(auth.get_current_profissional_id)):
+    return await icloud_calendar.puxar_eventos_do_icloud(profissional_id)
+
+
+@app.delete("/icloud/desconectar")
+async def icloud_desconectar(profissional_id: int = Depends(auth.get_current_profissional_id)):
+    await icloud_calendar.desconectar(profissional_id)
+    return {"status": "desconectado"}
+
+
+@app.get("/conversas-escalonadas")
+async def listar_conversas_escalonadas(
+    apenas_pendentes: bool = True,
+    profissional_id: int = Depends(auth.get_current_profissional_id),
+):
+    async with db.pool.acquire() as conn:
+        rows = await conn.fetch(
+            f"""
+            SELECT c.id, c.telefone_paciente, c.previa_conversa, c.motivo, c.resolvido, c.notificado_em,
+                   p.nome AS paciente_nome
+            FROM conversas_escalonadas c
+            LEFT JOIN pacientes p ON p.id = c.paciente_id
+            WHERE c.profissional_id = $1
+            {"AND c.resolvido = false" if apenas_pendentes else ""}
+            ORDER BY c.notificado_em DESC
+            """,
+            profissional_id,
+        )
+    return [dict(row) for row in rows]
+
+
+@app.patch("/conversas-escalonadas/{conversa_id}")
+async def resolver_conversa_escalonada(
+    conversa_id: int, profissional_id: int = Depends(auth.get_current_profissional_id)
+):
+    async with db.pool.acquire() as conn:
+        row = await conn.fetchrow(
+            """
+            UPDATE conversas_escalonadas SET resolvido = true
+            WHERE id = $1 AND profissional_id = $2
+            RETURNING id, resolvido
+            """,
+            conversa_id, profissional_id,
+        )
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Não encontrado")
+    return dict(row)
+
+
+@app.get("/pacientes/{paciente_id}/laudos")
+async def listar_laudos_paciente(
+    paciente_id: int, profissional_id: int = Depends(auth.get_current_profissional_id)
+):
+    async with db.pool.acquire() as conn:
+        existe = await conn.fetchval(
+            "SELECT id FROM pacientes WHERE id = $1 AND profissional_id = $2", paciente_id, profissional_id
+        )
+        if existe is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Paciente não encontrado")
+        rows = await conn.fetch(
+            "SELECT id, nome, url, tamanho_bytes, criado_em FROM laudos WHERE paciente_id = $1 ORDER BY criado_em DESC",
+            paciente_id,
+        )
+    return [dict(row) for row in rows]
+
+
+class LaudoBody(BaseModel):
+    nome: str
+    url: str
+    tamanho_bytes: int | None = None
+
+
+@app.post("/pacientes/{paciente_id}/laudos", status_code=status.HTTP_201_CREATED)
+async def criar_laudo(
+    paciente_id: int,
+    body: LaudoBody,
+    profissional_id: int = Depends(auth.get_current_profissional_id),
+):
+    async with db.pool.acquire() as conn:
+        existe = await conn.fetchval(
+            "SELECT id FROM pacientes WHERE id = $1 AND profissional_id = $2", paciente_id, profissional_id
+        )
+        if existe is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Paciente não encontrado")
+        row = await conn.fetchrow(
+            """
+            INSERT INTO laudos (profissional_id, paciente_id, nome, url, tamanho_bytes)
+            VALUES ($1, $2, $3, $4, $5)
+            RETURNING id, nome, url, tamanho_bytes, criado_em
+            """,
+            profissional_id, paciente_id, body.nome, body.url, body.tamanho_bytes,
+        )
+    return dict(row)
+
+
+@app.delete("/laudos/{laudo_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def excluir_laudo(
+    laudo_id: int, profissional_id: int = Depends(auth.get_current_profissional_id)
+):
+    async with db.pool.acquire() as conn:
+        resultado = await conn.execute(
+            "DELETE FROM laudos WHERE id = $1 AND profissional_id = $2", laudo_id, profissional_id
+        )
+    if resultado == "DELETE 0":
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Laudo não encontrado")
+
+
+@app.get("/contatos-bot")
+async def listar_contatos_bot(profissional_id: int = Depends(auth.get_current_profissional_id)):
+    async with db.pool.acquire() as conn:
+        rows = await conn.fetch(
+            """
+            SELECT bc.telefone_paciente, bc.nome_whatsapp, bc.atualizado_em
+            FROM bot_conversas bc
+            WHERE bc.profissional_id = $1
+              AND NOT EXISTS (
+                SELECT 1 FROM pacientes p
+                WHERE p.profissional_id = bc.profissional_id AND p.telefone = bc.telefone_paciente
+              )
+            ORDER BY bc.atualizado_em DESC
+            """,
+            profissional_id,
+        )
+    return [dict(row) for row in rows]
