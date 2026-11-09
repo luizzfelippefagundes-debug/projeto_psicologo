@@ -1,23 +1,31 @@
 import { ClerkProvider } from "@clerk/nextjs";
 import { ptBR } from "@clerk/localizations";
 import type { Metadata, Viewport } from "next";
-import { Plus_Jakarta_Sans } from "next/font/google";
+import { Inter, Playfair_Display } from "next/font/google";
 import { PwaRegister } from "@/components/PwaRegister";
 import "./globals.css";
 
-const jakarta = Plus_Jakarta_Sans({
-  variable: "--font-jakarta",
+const inter = Inter({
+  variable: "--font-inter",
   subsets: ["latin"],
   weight: ["400", "500", "600", "700", "800"],
 });
 
+// Só usada no nome/logo do sidebar (texto grande) — em tamanho pequeno essa fonte
+// serifada fica difícil de ler, então o corpo do site inteiro usa a Inter.
+const playfairDisplay = Playfair_Display({
+  variable: "--font-playfair",
+  subsets: ["latin"],
+  weight: "700",
+});
+
 export const metadata: Metadata = {
-  title: "Noroeste Clinic — Gestão para Psicólogos e Clínicas",
-  description: "Painel de agendamento, prontuário com IA e gestão do consultório",
+  title: "Consultório Psicologia",
+  description: "Painel de agendamento e gestão do consultório",
   appleWebApp: {
     capable: true,
     statusBarStyle: "default",
-    title: "Noroeste Clinic",
+    title: "Consultório Psicologia",
   },
   icons: {
     apple: "/apple-touch-icon.png",
@@ -25,7 +33,7 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: "#2f6f73",
+  themeColor: "#18181b",
 };
 
 const themeInitScript = `
@@ -43,7 +51,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="pt-BR" className={`${jakarta.variable} h-full`} suppressHydrationWarning>
+    <html lang="pt-BR" className={`${inter.variable} ${playfairDisplay.variable} h-full`} suppressHydrationWarning>
       <head>
         <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
       </head>
@@ -52,19 +60,19 @@ export default function RootLayout({
           localization={ptBR}
           appearance={{
             variables: {
-              colorPrimary: "#2f6f73",
+              colorPrimary: "#27272a",
               colorBackground: "#ffffff",
-              colorForeground: "#1f2d33",
-              colorMutedForeground: "#5e7178",
+              colorForeground: "#18181b",
+              colorMutedForeground: "#71717a",
               colorInput: "#ffffff",
-              colorInputForeground: "#1f2d33",
-              colorBorder: "#dbe7e4",
+              colorInputForeground: "#18181b",
+              colorBorder: "#e4e4e7",
               colorDanger: "#dc2626",
               borderRadius: "14px",
-              fontFamily: "var(--font-jakarta), sans-serif",
+              fontFamily: "var(--font-inter), sans-serif",
             },
             elements: {
-              card: "border border-[#dbe7e4] shadow-md",
+              card: "border border-[#e4e4e7] shadow-md",
               headerTitle: "hidden",
               headerSubtitle: "hidden",
             },

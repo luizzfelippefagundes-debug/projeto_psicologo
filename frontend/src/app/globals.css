@@ -3,55 +3,70 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 :root {
-  /* Identidade Visual Noroeste Clinic (verde sálvia / petróleo) */
-  --color-accent: #2f6f73;
-  --color-accent-dark: #1d4e52;
-  --color-accent-soft: #e6f0ee;
-  --color-bg: #f4f8f7;
-  --color-bg-grad-start: #f4f8f7;
-  --color-bg-grad-end: #e6f0ee;
+  --color-accent: #27272a;
+  --color-accent-dark: #000000;
+  --color-accent-soft: #f2f2f3;
+  --color-bg: #f2f2f2;
+  --color-bg-grad-start: #fafafa;
+  --color-bg-grad-end: #ececec;
   --color-card: #ffffff;
   --color-sidebar: #ffffff;
-  --color-fg: #1f2d33;
-  --color-muted: #5e7178;
-  --color-border: #dbe7e4;
-  --color-gold: #c29d38;
-  --color-gold-soft: #f7f1e1;
-  --color-shadow: rgba(31, 45, 51, 0.08);
+  --color-fg: #18181b;
+  --color-muted: #71717a;
+  --color-border: #e4e4e7;
+  --color-gold: #b8860b;
+  --color-gold-soft: #f5ecd6;
+  --color-shadow: rgba(0, 0, 0, 0.1);
 
-  /* Paleta dos Gráficos */
-  --chart-blue: #2f6f73;
-  --chart-orange: #d97736;
-  --chart-aqua: #239489;
-  --chart-yellow: #dca326;
-  --chart-magenta: #8a7fb8;
+  /* Chart palette — validated with scripts/validate_palette.js against --color-card (light) */
+  --chart-blue: #2a78d6;
+  --chart-orange: #eb6834;
+  --chart-aqua: #1baf7a;
+  --chart-yellow: #eda100;
+  --chart-magenta: #e87ba4;
 }
 
 .dark {
-  --color-accent: #3d888d;
-  --color-accent-dark: #2f6f73;
-  --color-accent-soft: #162628;
-  --color-bg: #0f1719;
-  --color-bg-grad-start: #0f1719;
-  --color-bg-grad-end: #0a1012;
-  --color-card: #152023;
-  --color-sidebar: #121c1f;
-  --color-fg: #f1f6f5;
-  --color-muted: #8aa0a6;
-  --color-border: #213237;
-  --color-gold: #e2ba52;
-  --color-gold-soft: #2a2517;
-  --color-shadow: rgba(0, 0, 0, 0.5);
+  --color-accent: #52525b;
+  --color-accent-dark: #d4d4d8;
+  --color-accent-soft: #232323;
+  --color-bg: #0a0a0a;
+  --color-bg-grad-start: #0a0a0a;
+  --color-bg-grad-end: #000000;
+  --color-card: #171717;
+  --color-sidebar: #111111;
+  --color-fg: #f4f4f5;
+  --color-muted: #a1a1aa;
+  --color-border: #292929;
+  --color-gold: #f0c766;
+  --color-gold-soft: #2e2a1c;
+  --color-shadow: rgba(0, 0, 0, 0.6);
 
-  --chart-blue: #4ea4a9;
-  --chart-orange: #ea8a4b;
-  --chart-aqua: #30b1a4;
-  --chart-yellow: #f2ba42;
-  --chart-magenta: #a296d1;
+  /* Chart palette — validated with scripts/validate_palette.js against --color-card (dark) */
+  --chart-blue: #3987e5;
+  --chart-orange: #d95926;
+  --chart-aqua: #199e70;
+  --chart-yellow: #c98500;
+  --chart-magenta: #d55181;
+}
+
+@theme inline {
+  --color-accent: var(--color-accent);
+  --color-accent-dark: var(--color-accent-dark);
+  --color-accent-soft: var(--color-accent-soft);
+  --color-bg: var(--color-bg);
+  --color-card: var(--color-card);
+  --color-sidebar: var(--color-sidebar);
+  --color-fg: var(--color-fg);
+  --color-muted: var(--color-muted);
+  --color-border: var(--color-border);
+  --color-gold: var(--color-gold);
+  --color-gold-soft: var(--color-gold-soft);
+  --font-sans: var(--font-inter);
 }
 
 body {
-  background-color: var(--color-bg);
+  background: linear-gradient(160deg, var(--color-bg-grad-start) 0%, var(--color-bg-grad-end) 100%);
   color: var(--color-fg);
-  font-family: var(--font-jakarta), var(--font-inter), system-ui, sans-serif;
+  font-family: var(--font-sans), sans-serif;
 }
