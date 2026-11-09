@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import {
   Plus,
   Receipt,
@@ -13,8 +13,6 @@ import {
   CreditCard,
   DollarSign,
   X,
-  Building2,
-  FileCheck,
 } from "lucide-react";
 import type { Recibo, Profissional } from "@/lib/api";
 import type { Paciente, SessaoHistorico } from "@/lib/format";
@@ -56,7 +54,6 @@ export function RecibosTab({
   const [recibos, setRecibos] = useState<Recibo[]>(recibosIniciais);
   const [mostrandoForm, setMostrandoForm] = useState(false);
   const [salvando, setSalvando] = useState(false);
-  const [reciboParaImprimir, setReciboParaImprimir] = useState<Recibo | null>(null);
   const [copiadoId, setCopiadoId] = useState<number | null>(null);
 
   // Mês atual como padrão (ex: 11/2026)
@@ -69,25 +66,6 @@ export function RecibosTab({
   const [pacienteCpf, setPacienteCpf] = useState(formatarCpf(paciente.cpf));
   const [datasSelecionadas, setDatasSelecionadas] = useState<string[]>([]);
   const [novaDataManual, setNovaDataManual] = useState("");
-
-  // Fechar com tecla ESC e travar scroll de fundo quando o modal estiver aberto
-  useEffect(() => {
-    function onKeyDown(e: KeyboardEvent) {
-      if (e.key === "Escape") {
-        setReciboParaImprimir(null);
-      }
-    }
-    if (reciboParaImprimir) {
-      window.addEventListener("keydown", onKeyDown);
-      document.body.style.overflow = "hidden";
-    } else {
-      document.body.style.overflow = "unset";
-    }
-    return () => {
-      window.removeEventListener("keydown", onKeyDown);
-      document.body.style.overflow = "unset";
-    };
-  }, [reciboParaImprimir]);
 
   // Sessões recentes do paciente formatadas como DD/MM/AAAA
   const datasSessoesDisponiveis = sessoes
@@ -176,7 +154,8 @@ export function RecibosTab({
 
       setRecibos([novo, ...recibos]);
       setMostrandoForm(false);
-      setReciboParaImprimir(novo);
+      // Abre a página isolada do recibo em nova aba para impressão imediata
+      window.open(`/recibos/${dados.id}/imprimir`, "_blank");
     } catch {
       alert("Falha ao emitir recibo.");
     } finally {
@@ -195,46 +174,6 @@ export function RecibosTab({
 
   return (
     <div className="space-y-6">
-      {/* Estilo Global de Impressão A4 */}
-      <style>{`
-        @media print {
-          @page {
-            size: A4 portrait;
-            margin: 12mm 15mm;
-          }
-          html, body {
-            background-color: #ffffff !important;
-            color: #111827 !important;
-            font-size: 10.5pt !important;
-            -webkit-print-color-adjust: exact !important;
-            print-color-adjust: exact !important;
-          }
-          body * {
-            visibility: hidden !important;
-          }
-          #folha-recibo-print, #folha-recibo-print * {
-            visibility: visible !important;
-          }
-          #folha-recibo-print {
-            position: absolute !important;
-            left: 0 !important;
-            top: 0 !important;
-            width: 100% !important;
-            max-width: 100% !important;
-            margin: 0 !important;
-            padding: 0 !important;
-            border: none !important;
-            box-shadow: none !important;
-            background: #ffffff !important;
-            color: #111827 !important;
-            display: block !important;
-          }
-          .nao-imprimir {
-            display: none !important;
-          }
-        }
-      `}</style>
-
       {/* Cabeçalho da Aba */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
@@ -545,249 +484,6 @@ export function RecibosTab({
               </div>
             </div>
           ))}
-        </div>
-      )}
-
-      {/* MODAL FIXO COM TOPO SEMPRE VISÍVEL E FOLHA COMPACTA SEM SCROLL */}
-      {reciboParaImprimir && (
-        <div className="fixed inset-0 z-50 flex flex-col bg-black/80 backdrop-blur-sm animate-aparecer">
-          {/* BARRA SUPERIOR FIXA (SEMPRE 100% VISÍVEL NO TOPO DA TELA) */}
-          <div className="nao-imprimir shrink-0 bg-neutral-900 border-b border-neutral-700/80 px-6 py-3 flex items-center justify-between shadow-lg z-20">
-            <div className="flex items-center gap-3">
-              <div className="grid size-9 place-items-center rounded-xl bg-accent/20 text-accent">
-                <Receipt className="size-5" />
-              </div>
-              <div>
-                <h4 className="text-sm font-bold text-white flex items-center gap-2">
-                  Visualização do Recibo Oficial
-                  <span className="rounded-md bg-accent px-2 py-0.5 text-[11px] font-mono font-bold text-white">
-                    {reciboParaImprimir.numero_recibo}
-                  </span>
-                </h4>
-                <p className="text-[11px] text-neutral-400">
-                  Pronto para gerar PDF ou imprimir na impressora
-                </p>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-3">
-              <button
-                type="button"
-                onClick={() => window.open(`/recibos/${reciboParaImprimir.id}/imprimir`, "_blank")}
-                className="flex items-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 px-5 py-2 text-xs font-bold text-white shadow-md transition cursor-pointer"
-                title="Abrir página de impressão oficial (Salvar como PDF)"
-              >
-                <Printer className="size-4" />
-                <span>Imprimir / Salvar PDF</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setReciboParaImprimir(null)}
-                className="flex items-center gap-1.5 rounded-xl border border-neutral-600 bg-neutral-800 hover:bg-neutral-700 px-4 py-2 text-xs font-semibold text-neutral-200 transition cursor-pointer"
-                title="Fechar visualização (ou pressione ESC)"
-              >
-                <X className="size-4" />
-                <span>Fechar</span>
-                <span className="text-[10px] text-neutral-400 font-mono ml-0.5">(ESC)</span>
-              </button>
-            </div>
-          </div>
-
-          {/* ÁREA CENTRALIZADA DA FOLHA: COMPACTA PARA CABER NA TELA SEM SCROLL */}
-          <div
-            onClick={(e) => {
-              if (e.target === e.currentTarget) setReciboParaImprimir(null);
-            }}
-            className="flex-1 overflow-y-auto p-4 sm:p-6 flex items-center justify-center cursor-pointer"
-          >
-            <div
-              id="folha-recibo-print"
-              onClick={(e) => e.stopPropagation()}
-              className="cursor-default w-full max-w-2xl rounded-2xl border border-neutral-300 bg-white p-6 sm:p-7 text-neutral-900 shadow-2xl space-y-4 font-sans text-xs leading-normal"
-              style={{ backgroundColor: "#ffffff", color: "#111827" }}
-            >
-              {/* 1. CABEÇALHO TIMBRADO DA CLÍNICA / PROFISSIONAL */}
-              <div className="border-b-2 border-neutral-800 pb-3 flex justify-between items-start">
-                <div className="space-y-0.5 max-w-md">
-                  <h1 className="text-base font-black tracking-tight text-neutral-900 uppercase">
-                    {profissional?.nome || "Consultório de Psicologia Clínica"}
-                  </h1>
-                  <p className="text-[11px] font-bold text-neutral-700">
-                    {profissional?.especialidade || "Psicologia Clínica"} •{" "}
-                    <span className="font-mono">{profissional?.crp || "CRP Registrado no CFP"}</span>
-                  </p>
-                  {profissional?.cpf_cnpj && (
-                    <p className="text-[10px] text-neutral-600">
-                      CPF/CNPJ: <span className="font-mono">{profissional.cpf_cnpj}</span>
-                    </p>
-                  )}
-                  {profissional?.endereco_consultorio && (
-                    <p className="text-[10px] text-neutral-600">
-                      {profissional.endereco_consultorio}
-                    </p>
-                  )}
-                </div>
-
-                <div className="text-right border border-neutral-300 rounded-xl p-2.5 bg-neutral-50 min-w-[150px]">
-                  <span className="block text-[9px] font-bold uppercase tracking-wider text-neutral-500">
-                    Recibo Oficial
-                  </span>
-                  <span className="block text-xs font-black text-neutral-900 font-mono">
-                    {reciboParaImprimir.numero_recibo}
-                  </span>
-                  <span className="block text-[9px] text-neutral-500 mt-0.5">
-                    Emitido em: {new Date(reciboParaImprimir.data_emissao + "T12:00:00").toLocaleDateString("pt-BR")}
-                  </span>
-                </div>
-              </div>
-
-              {/* 2. BOX DE VALOR E COMPETÊNCIA */}
-              <div className="grid grid-cols-2 gap-3 bg-neutral-50 rounded-xl p-3 border border-neutral-200">
-                <div>
-                  <span className="block text-[9px] font-bold uppercase text-neutral-500">
-                    Valor Total Quitado
-                  </span>
-                  <span className="text-xl font-black text-neutral-900">
-                    R$ {Number(reciboParaImprimir.valor).toLocaleString("pt-BR", { minimumFractionDigits: 2 })}
-                  </span>
-                  <span className="block text-[10px] italic font-medium text-neutral-600">
-                    ({reciboParaImprimir.valor_extenso})
-                  </span>
-                </div>
-
-                <div className="text-right space-y-0.5">
-                  <div>
-                    <span className="text-[9px] font-bold uppercase text-neutral-500 block">
-                      Competência / Mês
-                    </span>
-                    <span className="text-xs font-bold text-neutral-900 font-mono">
-                      {reciboParaImprimir.mes_referencia}
-                    </span>
-                  </div>
-                  <div>
-                    <span className="text-[9px] font-bold uppercase text-neutral-500 block">
-                      Forma de Pagamento
-                    </span>
-                    <span className="text-[11px] font-semibold text-neutral-800 capitalize">
-                      {reciboParaImprimir.forma_pagamento} (À vista)
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              {/* 3. DADOS DO PACIENTE */}
-              <div className="border border-neutral-200 rounded-xl p-3 space-y-1">
-                <span className="text-[9px] font-bold uppercase tracking-wider text-neutral-500 block">
-                  Identificação do(a) Paciente
-                </span>
-                <div className="flex justify-between items-center text-xs">
-                  <div>
-                    <span className="text-neutral-500">Nome: </span>
-                    <strong className="text-neutral-900">{paciente.nome}</strong>
-                  </div>
-                  <div>
-                    <span className="text-neutral-500">CPF: </span>
-                    <strong className="font-mono text-neutral-900">
-                      {formatarCpf(paciente.cpf || reciboParaImprimir.paciente_cpf) || "Não informado"}
-                    </strong>
-                  </div>
-                </div>
-              </div>
-
-              {/* 4. DECLARAÇÃO FORMAL DE QUITAÇÃO */}
-              <div className="space-y-1.5 text-justify leading-relaxed text-[11px] text-neutral-800">
-                <p>
-                  Declaro para os devidos fins de direito, em especial para comprovação e requerimento de <strong>reembolso perante operadoras de planos de saúde</strong> e para fins de dedução na declaração do <strong>Imposto de Renda da Pessoa Física (IRPF)</strong>, que recebi do(a) paciente acima qualificado(a) a quantia líquida e certa discriminada neste recibo.
-                </p>
-                <p>
-                  Referente à prestação de serviços profissionais de <strong>Atendimento Psicológico Clínico Individual</strong>, em estrita observância ao Código de Ética e às resoluções vigentes do Conselho Federal de Psicologia (CFP), dando por este documento plena, geral e irrevogável quitação.
-                </p>
-              </div>
-
-              {/* 5. TABELA DISCRIMINADA DAS SESSÕES */}
-              <div className="space-y-1">
-                <span className="text-[9px] font-bold uppercase tracking-wider text-neutral-500 block">
-                  Discriminação dos Atendimentos Realizados
-                </span>
-                <div className="border border-neutral-200 rounded-xl overflow-hidden">
-                  <table className="w-full text-left border-collapse text-[11px]">
-                    <thead>
-                      <tr className="bg-neutral-100 border-b border-neutral-200 font-bold text-neutral-700">
-                        <th className="p-2">Item</th>
-                        <th className="p-2">Data da Consulta</th>
-                        <th className="p-2">Descrição do Procedimento</th>
-                        <th className="p-2 text-right">Valor</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-neutral-200">
-                      {reciboParaImprimir.datas_sessoes && reciboParaImprimir.datas_sessoes.length > 0 ? (
-                        reciboParaImprimir.datas_sessoes.map((dt, idx) => {
-                          const valorIndividual = Number(reciboParaImprimir.valor) / reciboParaImprimir.datas_sessoes.length;
-                          return (
-                            <tr key={dt} className="text-neutral-800">
-                              <td className="p-2 font-mono">{String(idx + 1).padStart(2, "0")}</td>
-                              <td className="p-2 font-mono font-bold">{dt}</td>
-                              <td className="p-2">Sessão de Psicoterapia Clínica Individual</td>
-                              <td className="p-2 text-right font-mono">
-                                R$ {valorIndividual.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}
-                              </td>
-                            </tr>
-                          );
-                        })
-                      ) : (
-                        <tr className="text-neutral-800">
-                          <td className="p-2 font-mono">01</td>
-                          <td className="p-2 font-mono">{reciboParaImprimir.mes_referencia}</td>
-                          <td className="p-2">Atendimento Psicológico Clínico</td>
-                          <td className="p-2 text-right font-mono">
-                            R$ {Number(reciboParaImprimir.valor).toLocaleString("pt-BR", { minimumFractionDigits: 2 })}
-                          </td>
-                        </tr>
-                      )}
-                      <tr className="bg-neutral-50 font-bold text-neutral-900 border-t-2 border-neutral-300">
-                        <td colSpan={3} className="p-2 text-right uppercase text-[9px]">Total Geral Quitado:</td>
-                        <td className="p-2 text-right font-mono text-xs">
-                          R$ {Number(reciboParaImprimir.valor).toLocaleString("pt-BR", { minimumFractionDigits: 2 })}
-                        </td>
-                      </tr>
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-
-              {/* 6. LOCAL, DATA E ASSINATURA */}
-              <div className="pt-4 text-center space-y-5">
-                <p className="text-[10px] text-neutral-600">
-                  Emitido em {new Date(reciboParaImprimir.data_emissao + "T12:00:00").toLocaleDateString("pt-BR", {
-                    day: "numeric",
-                    month: "long",
-                    year: "numeric",
-                  })}.
-                </p>
-
-                <div className="mx-auto max-w-xs border-t-2 border-neutral-900 pt-2 space-y-0.5">
-                  <p className="text-xs font-bold text-neutral-900">
-                    {profissional?.nome || "Psicólogo(a) Responsável"}
-                  </p>
-                  <p className="text-[10px] font-medium text-neutral-700">
-                    {profissional?.crp || "Conselho Regional de Psicologia (CFP)"}
-                  </p>
-                </div>
-              </div>
-
-              {/* 7. CHANCELA DE AUTENTICAÇÃO DIGITAL NO RODAPÉ */}
-              <div className="pt-2 border-t border-neutral-300 flex items-center justify-between text-[9px] text-neutral-500">
-                <div className="flex items-center gap-1 font-mono">
-                  <span className="font-bold uppercase tracking-wider text-neutral-700">Chave de Autenticação:</span>
-                  <span>{reciboParaImprimir.token_validacao}</span>
-                </div>
-                <div>
-                  <span>Documento emitido eletronicamente • Válido para Reembolso e IRPF</span>
-                </div>
-              </div>
-            </div>
-          </div>
         </div>
       )}
     </div>
