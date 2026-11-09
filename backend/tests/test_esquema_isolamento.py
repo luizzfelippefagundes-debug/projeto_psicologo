@@ -1,3 +1,4 @@
+# convites não pertence a nenhum profissional (anterior ao cadastro): exige só RLS, sem política.
 async def test_toda_tabela_tem_profissional_id_e_rls(dono):
     tabelas = [r["tablename"] for r in await dono.fetch(
         "SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename <> '_migracoes'")]
@@ -5,7 +6,7 @@ async def test_toda_tabela_tem_profissional_id_e_rls(dono):
     for t in tabelas:
         if t == "profissionais":
             continue
-        tem = await dono.fetchval(
+        tem = t == "convites" or await dono.fetchval(
             "SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name=$1 AND column_name='profissional_id'", t)
         if not tem:
             sem_coluna.append(t)
