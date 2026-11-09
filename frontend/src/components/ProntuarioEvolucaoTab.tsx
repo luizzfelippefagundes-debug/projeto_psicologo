@@ -13,6 +13,7 @@ import {
   Loader2,
   X,
   Volume2,
+  CheckCircle,
 } from "lucide-react";
 import type { EvolucaoProntuario } from "@/lib/api";
 
@@ -28,17 +29,17 @@ export function ProntuarioEvolucaoTab({
   const [salvando, setSalvando] = useState(false);
   const [expandidoId, setExpandidoId] = useState<number | null>(evolucoesIniciais[0]?.id ?? null);
 
-  // Modal de IA (Voz ou Texto Rápido)
+  // Modal de IA (Gravação de Áudio Real ou Texto)
   const [modalIAAberto, setModalIAAberto] = useState(false);
   const [gravando, setGravando] = useState(false);
   const [tempoGravacao, setTempoGravacao] = useState(0);
   const [processandoIA, setProcessandoIA] = useState(false);
   const [relatoLivre, setRelatoLivre] = useState("");
+  const [audioGravadoBlob, setAudioGravadoBlob] = useState<Blob | null>(null);
 
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
   const timerRef = useRef<NodeJS.Timeout | null>(null);
-  const recognitionRef = useRef<any>(null);
 
   // Campos Oficiais CFP
   const [demanda, setDemanda] = useState("");
@@ -50,58 +51,28 @@ export function ProntuarioEvolucaoTab({
   useEffect(() => {
     return () => {
       if (timerRef.current) clearInterval(timerRef.current);
-      if (recognitionRef.current) {
-        try {
-          recognitionRef.current.stop();
-        } catch {}
-      }
     };
   }, []);
 
   async function iniciarGravacao() {
-    // 1. Tenta SpeechRecognition nativo do navegador para transcrição ao vivo
-    const SpeechRecognition =
-      (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-
-    let usouSpeech = false;
-    if (SpeechRecognition) {
-      try {
-        const recognition = new SpeechRecognition();
-        recognition.lang = "pt-BR";
-        recognition.continuous = true;
-        recognition.interimResults = true;
-
-        recognition.onresult = (event: any) => {
-          let texto = "";
-          for (let i = 0; i < event.results.length; i++) {
-            texto += event.results[i][0].transcript + " ";
-          }
-          setRelatoLivre(texto);
-        };
-
-        recognition.onstart = () => {
-          setGravando(true);
-        };
-
-        recognition.start();
-        recognitionRef.current = recognition;
-        usouSpeech = true;
-      } catch (e) {
-        console.warn("SpeechRecognition falhou, usando MediaRecorder padrão", e);
-      }
-    }
-
-    // 2. Se não tiver SpeechRecognition (ou falhar no Brave/Firefox), ativa MediaStream de microfone
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const mediaRecorder = new MediaRecorder(stream);
+      const mediaRecorder = new MediaRecorder(stream, { mimeType: "audio/webm" });
       audioChunksRef.current = [];
+      setAudioGravadoBlob(null);
 
       mediaRecorder.ondataavailable = (event) => {
-        if (event.data.size > 0) audioChunksRef.current.push(event.data);
+        if (event.data.size > 0) {
+          audioChunksRef.current.push(event.data);
+        }
       };
 
-      mediaRecorder.start(250);
+      mediaRecorder.onstop = () => {
+        const audioBlob = new Blob(audioChunksRef.current, { type: "audio/webm" });
+        setAudioGravadoBlob(audioBlob);
+      };
+
+      mediaRecorder.start(200);
       mediaRecorderRef.current = mediaRecorder;
       setGravando(true);
       setTempoGravacao(0);
@@ -110,11 +81,7 @@ export function ProntuarioEvolucaoTab({
         setTempoGravacao((t) => t + 1);
       }, 1000);
     } catch (err) {
-      if (!usouSpeech) {
-        alert(
-          "Não foi possível acessar o microfone. Verifique as permissões de áudio no seu navegador ou digite suas notas na caixa abaixo."
-        );
-      }
+      alert("Permissão de microfone não concedida ou dispositivo não encontrado. Você pode digitar ou colar o relato na caixa de texto.");
     }
   }
 
@@ -125,13 +92,6 @@ export function ProntuarioEvolucaoTab({
     }
     setGravando(false);
 
-    if (recognitionRef.current) {
-      try {
-        recognitionRef.current.stop();
-      } catch {}
-      recognitionRef.current = null;
-    }
-
     if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
       mediaRecorderRef.current.stop();
       mediaRecorderRef.current.stream.getTracks().forEach((track) => track.stop());
@@ -139,15 +99,38 @@ export function ProntuarioEvolucaoTab({
     }
   }
 
-  async function processarComIA(textoCustom?: string) {
-    const textoParaEnviar = (textoCustom ?? relatoLivre).trim();
+  async function processarComIA() {
+    // 1. Se tem áudio gravado, envia o arquivo de áudio direto
+    if (audioGravadoBlob && audioGravadoBlob.size > 500) {
+      setProcessandoIA(true);
+      try {
+        const formData = new FormData();
+        formData.append("audio", audioGravadoBlob, "gravacao.webm");
+
+        const res = await fetch("/api/ia/transcrever-audio", {
+          method: "POST",
+          body: formData,
+        });
+
+        if (!res.ok) throw new Error("Erro no processamento de áudio");
+        const dados = await res.json();
+        aplicarDadosNoFormulario(dados);
+        return;
+      } catch (e) {
+        console.error("Falha ao enviar áudio", e);
+      } finally {
+        setProcessandoIA(false);
+      }
+    }
+
+    // 2. Se tem texto digitado
+    const textoParaEnviar = relatoLivre.trim();
     if (!textoParaEnviar) {
-      alert("Por favor, fale no microfone ou digite as notas da sessão para a IA processar.");
+      alert("Por favor, grave sua voz no microfone ou digite o relato da consulta na caixa.");
       return;
     }
 
     setProcessandoIA(true);
-
     try {
       const res = await fetch("/api/ia/estruturar-evolucao", {
         method: "POST",
@@ -155,22 +138,27 @@ export function ProntuarioEvolucaoTab({
         body: JSON.stringify({ relato: textoParaEnviar }),
       });
 
-      if (!res.ok) throw new Error("Erro na resposta da IA");
+      if (!res.ok) throw new Error("Erro na IA");
       const dados = await res.json();
-
-      if (dados.demanda) setDemanda(dados.demanda);
-      if (dados.intervencao) setIntervencao(dados.intervencao);
-      if (dados.evolucao) setEvolucao(dados.evolucao);
-      if (dados.encaminhamentos) setEncaminhamentos(dados.encaminhamentos);
-      if (dados.notas_confidenciais) setNotasConfidenciais(dados.notas_confidenciais);
-
-      setModalIAAberto(false);
-      setMostrandoForm(true);
+      aplicarDadosNoFormulario(dados);
     } catch {
-      alert("Falha ao comunicar com a IA. Tente novamente ou preencha manualmente.");
+      alert("Falha ao estruturar com a IA. Você pode preencher os campos diretamente.");
     } finally {
       setProcessandoIA(false);
     }
+  }
+
+  function aplicarDadosNoFormulario(dados: any) {
+    if (dados.demanda) setDemanda(dados.demanda);
+    if (dados.intervencao) setIntervencao(dados.intervencao);
+    if (dados.evolucao) setEvolucao(dados.evolucao);
+    if (dados.encaminhamentos) setEncaminhamentos(dados.encaminhamentos);
+    if (dados.notas_confidenciais) setNotasConfidenciais(dados.notas_confidenciais);
+
+    setModalIAAberto(false);
+    setAudioGravadoBlob(null);
+    setRelatoLivre("");
+    setMostrandoForm(true);
   }
 
   async function handleSalvar(e: React.FormEvent) {
@@ -212,13 +200,11 @@ export function ProntuarioEvolucaoTab({
       setEvolucoes([nova, ...evolucoes]);
       setExpandidoId(id);
       setMostrandoForm(false);
-      // Limpar form
       setDemanda("");
       setIntervencao("");
       setEvolucao("");
       setEncaminhamentos("");
       setNotasConfidenciais("");
-      setRelatoLivre("");
     } catch {
       alert("Falha ao registrar evolução no prontuário.");
     } finally {
@@ -278,7 +264,7 @@ export function ProntuarioEvolucaoTab({
                 </div>
                 <div>
                   <h4 className="text-sm font-bold text-fg">Assistente de Prontuário CFP</h4>
-                  <p className="text-[11px] text-muted">Fale no microfone ou digite suas notas soltas</p>
+                  <p className="text-[11px] text-muted">Grave seu áudio ou digite o resumo da sessão</p>
                 </div>
               </div>
               <button
@@ -293,22 +279,38 @@ export function ProntuarioEvolucaoTab({
               </button>
             </div>
 
-            {/* Gravação por Voz */}
-            <div className="rounded-2xl border border-border bg-background/50 p-4 text-center space-y-3">
+            {/* Gravação de Áudio via Microfone */}
+            <div className="rounded-2xl border border-border bg-background/50 p-5 text-center space-y-3">
               {gravando ? (
                 <div className="space-y-3">
                   <div className="flex items-center justify-center gap-2 text-xs font-bold text-red-600 animate-pulse">
                     <span className="size-3 rounded-full bg-red-600 animate-ping" />
-                    Gravando seu relato ({formatarTempo(tempoGravacao)})
+                    Gravando seu microfone... ({formatarTempo(tempoGravacao)})
                   </div>
                   <button
                     type="button"
                     onClick={pararGravacao}
-                    className="mx-auto flex items-center gap-2 rounded-full bg-red-600 px-5 py-2 text-xs font-bold text-white shadow hover:bg-red-700 transition cursor-pointer"
+                    className="mx-auto flex items-center gap-2 rounded-full bg-red-600 px-6 py-2.5 text-xs font-bold text-white shadow hover:bg-red-700 transition cursor-pointer"
                   >
                     <Square className="size-3.5 fill-white" />
-                    Parar Gravação
+                    Concluir Gravação
                   </button>
+                </div>
+              ) : audioGravadoBlob ? (
+                <div className="space-y-2">
+                  <div className="flex items-center justify-center gap-2 text-xs font-bold text-green-600">
+                    <CheckCircle className="size-4" />
+                    Áudio gravado com sucesso ({formatarTempo(tempoGravacao)})
+                  </div>
+                  <div className="flex justify-center gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={iniciarGravacao}
+                      className="text-xs text-muted hover:text-fg underline cursor-pointer"
+                    >
+                      Gravar novamente
+                    </button>
+                  </div>
                 </div>
               ) : (
                 <div className="space-y-2">
@@ -318,25 +320,32 @@ export function ProntuarioEvolucaoTab({
                     className="mx-auto flex items-center gap-2 rounded-full bg-accent px-5 py-2.5 text-xs font-bold text-white shadow hover:opacity-90 transition cursor-pointer"
                   >
                     <Mic className="size-4" />
-                    Iniciar Gravação por Voz
+                    Iniciar Gravação no Microfone
                   </button>
                   <p className="text-[11px] text-muted">
-                    Fale livremente o que aconteceu na sessão (ex: queixa do paciente, técnica usada...)
+                    Fale em 1 minuto o que aconteceu no atendimento (queixa, técnicas, evolução...)
                   </p>
                 </div>
               )}
             </div>
 
-            {/* Área de Texto / Transcrição */}
+            {/* Ou digite / cole notas */}
             <div>
-              <label className="block text-xs font-semibold text-fg mb-1">
-                Relato da Sessão (Fala transcrita ou digitada):
-              </label>
+              <div className="flex items-center justify-between mb-1">
+                <label className="text-xs font-semibold text-fg">
+                  Ou digite/cole suas anotações soltas:
+                </label>
+                {audioGravadoBlob && (
+                  <span className="text-[10px] text-green-600 font-semibold">
+                    (Áudio pronto para envio)
+                  </span>
+                )}
+              </div>
               <textarea
-                rows={4}
+                rows={3}
                 value={relatoLivre}
                 onChange={(e) => setRelatoLivre(e.target.value)}
-                placeholder="Exemplo: Atendimento da Mariana. Ela relatou muita ansiedade no trabalho e pensamentos catastróficos. Fizemos reestruturação cognitiva e respiração guiada. Ela se acalmou e combinamos diário de pensamentos para a próxima semana..."
+                placeholder="Exemplo: Mariana veio queixando-se de ansiedade no trabalho e pensamentos catastróficos. Fizemos reestruturação cognitiva e respiração guiada. Ela se acalmou e combinamos diário de pensamentos para a próxima semana..."
                 className="w-full rounded-xl border border-border bg-background p-3 text-xs text-fg focus:outline-none focus:ring-1 focus:ring-accent"
               />
             </div>
@@ -345,23 +354,23 @@ export function ProntuarioEvolucaoTab({
             <div className="flex items-center justify-between pt-2">
               <span className="text-[11px] text-muted flex items-center gap-1">
                 <Volume2 className="size-3.5 text-accent" />
-                Estruturação automática nos 4 pilares do CFP
+                Estrutura automática padrão CFP
               </span>
               <button
                 type="button"
-                disabled={processandoIA || !relatoLivre.trim()}
-                onClick={() => processarComIA()}
+                disabled={processandoIA || (!audioGravadoBlob && !relatoLivre.trim())}
+                onClick={processarComIA}
                 className="flex items-center gap-2 rounded-xl bg-accent px-5 py-2.5 text-xs font-bold text-white shadow hover:opacity-90 transition cursor-pointer disabled:opacity-50"
               >
                 {processandoIA ? (
                   <>
                     <Loader2 className="size-3.5 animate-spin" />
-                    Processando com IA...
+                    Estruturando Prontuário...
                   </>
                 ) : (
                   <>
                     <Sparkles className="size-3.5 text-gold" />
-                    Estruturar Prontuário
+                    Gerar Prontuário CFP
                   </>
                 )}
               </button>

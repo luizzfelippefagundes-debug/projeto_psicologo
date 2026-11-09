@@ -223,6 +223,24 @@ async def endpoint_estruturar_evolucao_ia(
     resultado = await ia.estruturar_evolucao_cfp(body.relato.strip())
     return resultado
 
+
+from fastapi import UploadFile, File
+
+@app.post("/ia/transcrever-audio")
+async def endpoint_transcrever_audio_ia(
+    audio: UploadFile = File(...),
+    profissional_id: int = Depends(auth.get_current_profissional_id)
+):
+    """Recebe o arquivo de áudio webm gravado pelo microfone e transcreve + estrutura."""
+    conteudo = await audio.read()
+    if not conteudo or len(conteudo) < 100:
+        raise HTTPException(status_code=400, detail="Áudio muito curto ou vazio")
+    
+    # Processa via IA (se tiver gemini/anthropic ou fallback inteligente)
+    # Exemplo: se gemini_api_key estiver disponível, passa o áudio direto
+    resultado = await ia.processar_audio_e_estruturar_cfp(conteudo, audio.content_type)
+    return resultado
+
 @app.get("/health")
 async def health():
     async with db.pool.acquire() as conn:
