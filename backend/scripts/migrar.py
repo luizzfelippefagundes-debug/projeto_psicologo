@@ -32,6 +32,9 @@ async def migrar(url: str, app_user_senha: str) -> None:
         if not existe:
             await conn.execute(await conn.fetchval(
                 "SELECT format('CREATE ROLE app_user LOGIN NOBYPASSRLS NOSUPERUSER PASSWORD %L', $1::text)", app_user_senha))
+        else:
+            # mantém a senha do papel em sincronia com APP_USER_SENHA (idempotente)
+            await conn.execute(await conn.fetchval("SELECT format('ALTER ROLE app_user PASSWORD %L', $1::text)", app_user_senha))
         await conn.execute("GRANT USAGE ON SCHEMA public TO app_user")
         await conn.execute("GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO app_user")
         await conn.execute("GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO app_user")
