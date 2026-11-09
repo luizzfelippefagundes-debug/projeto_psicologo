@@ -5,7 +5,7 @@ import { Check, Copy } from "lucide-react";
 
 export function PlaudConexao({ webhookToken }: { webhookToken: string }) {
   const [copiado, setCopiado] = useState(false);
-  const url = `https://api.nexosystem.online/plaud/webhook/${webhookToken}`;
+  const url = `${process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000"}/plaud/webhook/${webhookToken}`;
 
   function copiar() {
     navigator.clipboard.writeText(url);
