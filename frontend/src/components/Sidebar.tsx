@@ -32,11 +32,11 @@ export function Sidebar({ profissional }: { profissional: Profissional }) {
           open ? "translate-x-0" : "-translate-x-full"
         }`}
       >
-        <div className="flex min-w-0 items-center gap-2.5" style={{ fontFamily: "var(--font-playfair), serif" }}>
-          <span className="flex h-8.5 w-8.5 shrink-0 items-center justify-center rounded-full bg-accent text-[12.5px] font-extrabold text-white">
+        <div className="flex min-w-0 items-center gap-2.5 font-bold">
+          <span className="flex h-8.5 w-8.5 shrink-0 items-center justify-center rounded-full bg-accent text-[12px] font-bold text-white shadow-sm">
             {iniciais(profissional.nome)}
           </span>
-          <span className="truncate text-[17px] font-extrabold text-fg" title={profissional.nome}>
+          <span className="truncate text-[16px] font-bold text-fg" title={profissional.nome}>
             {profissional.nome}
           </span>
         </div>
@@ -96,7 +96,7 @@ export function Sidebar({ profissional }: { profissional: Profissional }) {
       )}
 
       <div className="fixed inset-x-0 top-0 z-30 flex h-14 items-center justify-between border-b border-border bg-[var(--color-bg)] px-4 md:hidden">
-        <div className="flex min-w-0 items-center gap-2" style={{ fontFamily: "var(--font-playfair), serif" }}>
+        <div className="flex min-w-0 items-center gap-2 font-bold">
           <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-accent text-[11px] font-extrabold text-white">
             {iniciais(profissional.nome)}
           </span>
