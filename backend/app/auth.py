@@ -1,37 +1,16 @@
-from datetime import datetime, timedelta, timezone
+"""Autenticação do profissional via Clerk. O token (Bearer) é validado em clerk_auth;
+aqui ele vira profissional_id e o contexto de linha da requisição."""
+from fastapi import Depends, HTTPException, status
 
-import bcrypt
-import jwt
-from fastapi import Cookie, HTTPException, status
-
-from app.config import settings
-
-COOKIE_NAME = "session"
-ALGORITHM = "HS256"
-EXPIRES_IN = timedelta(days=7)
+from app import clerk_auth, db
 
 
-def hash_senha(senha: str) -> str:
-    return bcrypt.hashpw(senha.encode(), bcrypt.gensalt()).decode()
-
-
-def verificar_senha(senha: str, senha_hash: str) -> bool:
-    return bcrypt.checkpw(senha.encode(), senha_hash.encode())
-
-
-def criar_token(profissional_id: int) -> str:
-    payload = {
-        "sub": str(profissional_id),
-        "exp": datetime.now(timezone.utc) + EXPIRES_IN,
-    }
-    return jwt.encode(payload, settings.jwt_secret, algorithm=ALGORITHM)
-
-
-def get_current_profissional_id(session: str | None = Cookie(default=None)) -> int:
-    if session is None:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Não autenticado")
-    try:
-        payload = jwt.decode(session, settings.jwt_secret, algorithms=[ALGORITHM])
-        return int(payload["sub"])
-    except jwt.PyJWTError:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Sessão inválida")
+async def get_current_profissional_id(clerk_user_id: str = Depends(clerk_auth.get_current_clerk_user_id)) -> int:
+    # async de propósito: a ContextVar precisa ser definida no mesmo contexto do endpoint
+    db.profissional_atual.set(None)
+    async with db.pool.acquire() as conn:
+        profissional_id = await conn.fetchval("SELECT fn_profissional_id_por_clerk($1)", clerk_user_id)
+    if profissional_id is None:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="sem-acesso")
+    db.profissional_atual.set(profissional_id)
+    return profissional_id

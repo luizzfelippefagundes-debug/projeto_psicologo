@@ -17,8 +17,9 @@ from google import genai
 from google.genai import types as genai_types
 from pydantic import BaseModel, EmailStr
 
-from app import agendamento_publico, anamnese, auth, bot, db, evolution, google_calendar, ia, icloud_calendar, lembretes, notificacoes, plaud, reengajamento, reservas
+from app import agendamento_publico, anamnese, auth, bot, clerk_auth, db, evolution, google_calendar, ia, icloud_calendar, lembretes, notificacoes, plaud, reengajamento, reservas
 from app.config import settings
+from app.slug import slugificar
 
 logger = logging.getLogger(__name__)
 BRASILIA = ZoneInfo("America/Sao_Paulo")
@@ -56,21 +57,6 @@ app.add_middleware(
 )
 
 
-def set_session_cookie(response: Response, profissional_id: int) -> None:
-    token = auth.criar_token(profissional_id)
-    response.set_cookie(
-        key=auth.COOKIE_NAME,
-        value=token,
-        httponly=True,
-        # cross-site (Vercel + backend em outro domínio) só aceita cookie com SameSite=None,
-        # que por sua vez exige Secure=True — local sem Docker usa Lax/http normalmente
-        samesite="none" if settings.cookie_cross_site else "lax",
-        secure=settings.cookie_cross_site,
-        max_age=int(auth.EXPIRES_IN.total_seconds()),
-        path="/",
-    )
-
-
 @app.get("/health")
 async def health():
     async with db.pool.acquire() as conn:
@@ -78,127 +64,27 @@ async def health():
     return {"status": "ok"}
 
 
-class SignupBody(BaseModel):
+class OnboardingBody(BaseModel):
+    email: EmailStr
     nome: str
-    email: EmailStr
-    senha: str
 
 
-class LoginBody(BaseModel):
-    email: EmailStr
-    senha: str
-
-
-@app.post("/auth/signup", status_code=status.HTTP_201_CREATED)
-async def signup(body: SignupBody, response: Response):
+@app.post("/auth/onboarding", status_code=status.HTTP_201_CREATED)
+async def onboarding(body: OnboardingBody, clerk_user_id: str = Depends(clerk_auth.get_current_clerk_user_id)):
+    """Cria o perfil do profissional na primeira entrada — só se o e-mail estiver convidado."""
+    db.profissional_atual.set(None)
+    base = slugificar(body.nome)
     async with db.pool.acquire() as conn:
-        existente = await conn.fetchval("SELECT id FROM profissionais WHERE email = $1", body.email)
-        if existente:
-            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="E-mail já cadastrado")
-
+        for tentativa in range(1, 20):
+            slug = base if tentativa == 1 else f"{base}-{tentativa}"
+            if not await conn.fetchval("SELECT fn_profissional_id_por_slug($1)", slug):
+                break
         profissional_id = await conn.fetchval(
-            """
-            INSERT INTO profissionais (nome, email, senha_hash)
-            VALUES ($1, $2, $3)
-            RETURNING id
-            """,
-            body.nome, body.email, auth.hash_senha(body.senha),
+            "SELECT fn_criar_profissional_por_convite($1, $2, $3, $4)", clerk_user_id, body.email, body.nome, slug
         )
-
-    set_session_cookie(response, profissional_id)
-    return {"id": profissional_id, "nome": body.nome, "email": body.email}
-
-
-@app.post("/auth/login")
-async def login(body: LoginBody, response: Response):
-    async with db.pool.acquire() as conn:
-        row = await conn.fetchrow(
-            "SELECT id, nome, senha_hash FROM profissionais WHERE email = $1", body.email
-        )
-    if row is None or not auth.verificar_senha(body.senha, row["senha_hash"]):
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="E-mail ou senha inválidos")
-
-    set_session_cookie(response, row["id"])
-    return {"id": row["id"], "nome": row["nome"], "email": body.email}
-
-
-@app.post("/auth/logout")
-async def logout(response: Response):
-    response.delete_cookie(auth.COOKIE_NAME, path="/")
-    return {"status": "ok"}
-
-
-class EsqueciSenhaBody(BaseModel):
-    email: EmailStr
-
-
-class RedefinirSenhaBody(BaseModel):
-    token: str
-    nova_senha: str
-
-
-@app.post("/auth/esqueci-senha", status_code=status.HTTP_204_NO_CONTENT)
-async def esqueci_senha(body: EsqueciSenhaBody):
-    import resend
-    from datetime import timedelta
-
-    resend.api_key = settings.resend_api_key
-    async with db.pool.acquire() as conn:
-        row = await conn.fetchrow(
-            "SELECT id, nome FROM profissionais WHERE email = $1", body.email
-        )
-    if row is None:
-        return  # não revela se o e-mail existe
-
-    token = secrets.token_urlsafe(32)
-    expira_em = datetime.now(BRASILIA) + timedelta(hours=2)
-    async with db.pool.acquire() as conn:
-        await conn.execute(
-            """
-            INSERT INTO reset_senha_tokens (token, profissional_id, expira_em)
-            VALUES ($1, $2, $3)
-            """,
-            token, row["id"], expira_em,
-        )
-
-    link = f"{settings.frontend_url}/redefinir-senha?token={token}"
-    resend.Emails.send({
-        "from": "Consultório <noreply@nexosystem.online>",
-        "to": body.email,
-        "subject": "Redefinição de senha",
-        "html": f"""
-        <p>Olá, {row['nome']}!</p>
-        <p>Clique no link abaixo para redefinir sua senha. O link expira em 2 horas.</p>
-        <p><a href="{link}">{link}</a></p>
-        <p>Se você não solicitou isso, ignore este e-mail.</p>
-        """,
-    })
-
-
-@app.post("/auth/redefinir-senha", status_code=status.HTTP_204_NO_CONTENT)
-async def redefinir_senha(body: RedefinirSenhaBody):
-    if len(body.nova_senha) < 6:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Senha deve ter no mínimo 6 caracteres")
-
-    async with db.pool.acquire() as conn:
-        row = await conn.fetchrow(
-            """
-            SELECT profissional_id, expira_em, usado
-            FROM reset_senha_tokens
-            WHERE token = $1
-            """,
-            body.token,
-        )
-        if row is None or row["usado"] or row["expira_em"] < datetime.now(BRASILIA):
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Link inválido ou expirado")
-
-        await conn.execute(
-            "UPDATE profissionais SET senha_hash = $1 WHERE id = $2",
-            auth.hash_senha(body.nova_senha), row["profissional_id"],
-        )
-        await conn.execute(
-            "UPDATE reset_senha_tokens SET usado = TRUE WHERE token = $1", body.token
-        )
+    if profissional_id is None:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="sem-acesso")
+    return {"id": profissional_id}
 
 
 @app.get("/auth/me")
