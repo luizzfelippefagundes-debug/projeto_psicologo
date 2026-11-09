@@ -18,6 +18,7 @@ from google.genai import types as genai_types
 from pydantic import BaseModel, EmailStr
 
 from app import agendamento_publico, anamnese, auth, bot, clerk_auth, db, evolution, google_calendar, ia, icloud_calendar, lembretes, notificacoes, plaud, reengajamento, reservas
+from app.extenso import valor_por_extenso
 from app.config import settings
 from app.slug import slugificar
 
@@ -206,6 +207,167 @@ async def validar_documento_publico(token: str):
     if doc is None:
         raise HTTPException(status_code=404, detail="Documento inválido ou não encontrado")
     return dict(doc)
+
+
+class ReciboEmitirBody(BaseModel):
+    valor: float
+    mes_referencia: str
+    forma_pagamento: str = "pix"
+    datas_sessoes: list[str] = []
+    descricao: str | None = None
+    data_emissao: date | None = None
+    paciente_cpf: str | None = None
+
+
+@app.get("/pacientes/{paciente_id}/recibos")
+async def listar_recibos_paciente(
+    paciente_id: int, profissional_id: int = Depends(auth.get_current_profissional_id)
+):
+    async with db.pool.acquire() as conn:
+        rows = await conn.fetch(
+            """
+            SELECT id, numero_recibo, valor, valor_extenso, forma_pagamento, mes_referencia,
+                   datas_sessoes, descricao, token_validacao, status, data_emissao, criado_em
+            FROM recibos
+            WHERE paciente_id = $1 AND profissional_id = $2
+            ORDER BY data_emissao DESC, id DESC
+            """,
+            paciente_id,
+            profissional_id,
+        )
+    return [dict(r) for r in rows]
+
+
+@app.post("/pacientes/{paciente_id}/recibos", status_code=status.HTTP_201_CREATED)
+async def emitir_recibo_paciente(
+    paciente_id: int,
+    body: ReciboEmitirBody,
+    profissional_id: int = Depends(auth.get_current_profissional_id),
+):
+    if body.valor <= 0:
+        raise HTTPException(status_code=400, detail="Valor do recibo deve ser maior que zero")
+
+    data_emissao = body.data_emissao or date.today()
+    token_validacao = secrets.token_urlsafe(32)
+    valor_extenso = valor_por_extenso(body.valor)
+
+    async with db.pool.acquire() as conn:
+        paciente = await conn.fetchrow(
+            "SELECT id, nome, cpf FROM pacientes WHERE id = $1 AND profissional_id = $2",
+            paciente_id,
+            profissional_id,
+        )
+        if paciente is None:
+            raise HTTPException(status_code=404, detail="Paciente não encontrado")
+
+        # Atualiza CPF do paciente se informado e ainda não preenchido
+        if body.paciente_cpf and not paciente["cpf"]:
+            await conn.execute(
+                "UPDATE pacientes SET cpf = $1 WHERE id = $2 AND profissional_id = $3",
+                body.paciente_cpf.strip(),
+                paciente_id,
+                profissional_id,
+            )
+
+        # Gera número de recibo amigável sequencial por profissional
+        total_recibos_ano = await conn.fetchval(
+            "SELECT COUNT(*) FROM recibos WHERE profissional_id = $1 AND EXTRACT(YEAR FROM data_emissao) = $2",
+            profissional_id,
+            data_emissao.year,
+        )
+        numero_recibo = f"REC-{data_emissao.year}-{(total_recibos_ano + 1):04d}"
+
+        qtd_sessoes = len(body.datas_sessoes)
+        descricao = body.descricao
+        if not descricao:
+            sufixo_sessoes = f"{qtd_sessoes} sessão(ões) de psicoterapia individual" if qtd_sessoes > 0 else "serviços de atendimento psicológico"
+            descricao = f"Referente a {sufixo_sessoes} no mês de {body.mes_referencia}."
+
+        novo_id = await conn.fetchval(
+            """
+            INSERT INTO recibos (
+                profissional_id, paciente_id, numero_recibo, valor, valor_extenso,
+                forma_pagamento, mes_referencia, datas_sessoes, descricao,
+                token_validacao, status, data_emissao
+            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'emitido', $11)
+            RETURNING id
+            """,
+            profissional_id,
+            paciente_id,
+            numero_recibo,
+            body.valor,
+            valor_extenso,
+            body.forma_pagamento,
+            body.mes_referencia,
+            body.datas_sessoes,
+            descricao,
+            token_validacao,
+            data_emissao,
+        )
+
+    return {
+        "id": novo_id,
+        "numero_recibo": numero_recibo,
+        "valor": body.valor,
+        "valor_extenso": valor_extenso,
+        "token_validacao": token_validacao,
+    }
+
+
+@app.get("/recibos")
+async def listar_todos_recibos(
+    profissional_id: int = Depends(auth.get_current_profissional_id),
+):
+    async with db.pool.acquire() as conn:
+        rows = await conn.fetch(
+            """
+            SELECT r.id, r.numero_recibo, r.valor, r.valor_extenso, r.forma_pagamento,
+                   r.mes_referencia, r.datas_sessoes, r.descricao, r.token_validacao,
+                   r.status, r.data_emissao, r.criado_em,
+                   p.id AS paciente_id, p.nome AS paciente_nome, p.cpf AS paciente_cpf
+            FROM recibos r
+            JOIN pacientes p ON p.id = r.paciente_id
+            WHERE r.profissional_id = $1
+            ORDER BY r.data_emissao DESC, r.id DESC
+            """,
+            profissional_id,
+        )
+    return [dict(r) for r in rows]
+
+
+@app.get("/recibos/{recibo_id}")
+async def obter_detalhes_recibo(
+    recibo_id: int, profissional_id: int = Depends(auth.get_current_profissional_id)
+):
+    async with db.pool.acquire() as conn:
+        row = await conn.fetchrow(
+            """
+            SELECT r.id, r.numero_recibo, r.valor, r.valor_extenso, r.forma_pagamento,
+                   r.mes_referencia, r.datas_sessoes, r.descricao, r.token_validacao,
+                   r.status, r.data_emissao, r.criado_em,
+                   p.nome AS paciente_nome, p.cpf AS paciente_cpf,
+                   pr.nome AS profissional_nome, pr.crp AS profissional_crp,
+                   pr.cpf_cnpj AS profissional_cpf_cnpj, pr.endereco_consultorio
+            FROM recibos r
+            JOIN pacientes p ON p.id = r.paciente_id
+            JOIN profissionais pr ON pr.id = r.profissional_id
+            WHERE r.id = $1 AND r.profissional_id = $2
+            """,
+            recibo_id,
+            profissional_id,
+        )
+    if row is None:
+        raise HTTPException(status_code=404, detail="Recibo não encontrado")
+    return dict(row)
+
+
+@app.get("/publico/recibos/validar/{token}")
+async def validar_recibo_publico(token: str):
+    async with db.pool.acquire() as conn:
+        recibo = await conn.fetchrow("SELECT * FROM fn_validar_recibo_publico($1)", token)
+    if recibo is None:
+        raise HTTPException(status_code=404, detail="Recibo inválido ou não encontrado")
+    return dict(recibo)
 
 
 class EstruturarEvolucaoBody(BaseModel):

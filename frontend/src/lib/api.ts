@@ -217,3 +217,28 @@ export function getEvolucoesPaciente(pacienteId: number) {
 export function getDocumentosPaciente(pacienteId: number) {
   return apiFetch<DocumentoPsicologico[]>(`/pacientes/${pacienteId}/documentos`);
 }
+
+export type Recibo = {
+  id: number;
+  numero_recibo: string;
+  valor: number;
+  valor_extenso: string;
+  forma_pagamento: string;
+  mes_referencia: string;
+  datas_sessoes: string[];
+  descricao: string;
+  token_validacao: string;
+  status: string;
+  data_emissao: string;
+  criado_em: string;
+  paciente_nome?: string;
+  paciente_cpf?: string;
+};
+
+export function getRecibosPaciente(pacienteId: number) {
+  return apiFetch<Recibo[]>(`/pacientes/${pacienteId}/recibos`);
+}
+
+export function getTodosRecibos() {
+  return apiFetch<Recibo[]>("/recibos");
+}

@@ -21,7 +21,8 @@ import { PlaudHistoricoPaciente } from "@/components/PlaudHistoricoPaciente";
 import { LaudosTab } from "@/components/LaudosTab";
 import { ProntuarioEvolucaoTab } from "@/components/ProntuarioEvolucaoTab";
 import { DocumentosTab } from "@/components/DocumentosTab";
-import type { EvolucaoProntuario, DocumentoPsicologico } from "@/lib/api";
+import { RecibosTab } from "@/components/RecibosTab";
+import type { EvolucaoProntuario, DocumentoPsicologico, Recibo } from "@/lib/api";
 import {
   formatDataHoraBrasilia,
   labelProcedimento,
@@ -33,7 +34,7 @@ import {
 const API_URL = "/api";
 const ANOTACOES_MAX = 3000;
 
-const ABAS = ["Visão geral", "Prontuário CFP", "Documentos & Atestados", "Histórico de sessões", "Plaud", "Anamnese", "Laudos", "Anotações"] as const;
+const ABAS = ["Visão geral", "Prontuário CFP", "Documentos & Atestados", "Recibos & Reembolso", "Histórico de sessões", "Plaud", "Anamnese", "Laudos", "Anotações"] as const;
 type Aba = (typeof ABAS)[number];
 
 const STATUS_SESSAO_LABEL: Record<string, string> = {
@@ -52,6 +53,7 @@ export function PacienteDetalhe({
   laudos,
   evolucoes,
   documentos,
+  recibos = [],
 }: {
   paciente: Paciente;
   sessoes: SessaoHistorico[];
@@ -60,6 +62,7 @@ export function PacienteDetalhe({
   laudos: Laudo[];
   evolucoes: EvolucaoProntuario[];
   documentos: DocumentoPsicologico[];
+  recibos?: Recibo[];
 }) {
   const [aba, setAba] = useState<Aba>("Visão geral");
   const [anotacoes, setAnotacoes] = useState(paciente.anotacoes ?? "");
@@ -289,6 +292,10 @@ export function PacienteDetalhe({
 
       {aba === "Documentos & Atestados" && (
         <DocumentosTab pacienteId={paciente.id} pacienteNome={paciente.nome} documentosIniciais={documentos ?? []} />
+      )}
+
+      {aba === "Recibos & Reembolso" && (
+        <RecibosTab paciente={paciente} sessoes={sessoes} recibosIniciais={recibos ?? []} />
       )}
 
       {aba === "Histórico de sessões" && (
