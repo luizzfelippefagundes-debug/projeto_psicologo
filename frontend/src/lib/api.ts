@@ -187,3 +187,33 @@ export type Laudo = {
 export function getLaudosPaciente(id: number) {
   return apiFetch<Laudo[]>(`/pacientes/${id}/laudos`);
 }
+
+export type EvolucaoProntuario = {
+  id: number;
+  sessao_id?: number | null;
+  data_registro: string;
+  demanda: string;
+  intervencao: string;
+  evolucao: string;
+  encaminhamentos?: string | null;
+  notas_confidenciais?: string | null;
+  criado_em: string;
+};
+
+export type DocumentoPsicologico = {
+  id: number;
+  tipo: "declaracao_comparecimento" | "atestado_psicologico" | "relatorio_psicologico" | "encaminhamento";
+  titulo: string;
+  conteudo_texto: string;
+  data_emissao: string;
+  token_validacao: string;
+  criado_em: string;
+};
+
+export function getEvolucoesPaciente(pacienteId: number) {
+  return apiFetch<EvolucaoProntuario[]>(`/pacientes/${pacienteId}/evolucoes`);
+}
+
+export function getDocumentosPaciente(pacienteId: number) {
+  return apiFetch<DocumentoPsicologico[]>(`/pacientes/${pacienteId}/documentos`);
+}

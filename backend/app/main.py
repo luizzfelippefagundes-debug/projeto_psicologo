@@ -58,6 +58,155 @@ app.add_middleware(
 )
 
 
+
+# ============================================================================
+# PRONTUÁRIO CFP & DOCUMENTOS PSICOLÓGICOS (FASE 1)
+# ============================================================================
+
+class EvolucaoCreateBody(BaseModel):
+    paciente_id: int
+    sessao_id: int | None = None
+    data_registro: date | None = None
+    demanda: str
+    intervencao: str
+    evolucao: str
+    encaminhamentos: str | None = None
+    notas_confidenciais: str | None = None
+
+
+@app.get("/pacientes/{paciente_id}/evolucoes")
+async def listar_evolucoes(
+    paciente_id: int, profissional_id: int = Depends(auth.get_current_profissional_id)
+):
+    async with db.pool.acquire() as conn:
+        paciente = await conn.fetchval(
+            "SELECT id FROM pacientes WHERE id = $1 AND profissional_id = $2",
+            paciente_id,
+            profissional_id,
+        )
+        if paciente is None:
+            raise HTTPException(status_code=404, detail="Paciente não encontrado")
+
+        rows = await conn.fetch(
+            """
+            SELECT id, sessao_id, data_registro, demanda, intervencao, evolucao,
+                   encaminhamentos, notas_confidenciais, criado_em, atualizado_em
+            FROM prontuario_evolucoes
+            WHERE paciente_id = $1 AND profissional_id = $2
+            ORDER BY data_registro DESC, id DESC
+            """,
+            paciente_id,
+            profissional_id,
+        )
+    return [dict(r) for r in rows]
+
+
+@app.post("/pacientes/{paciente_id}/evolucoes", status_code=status.HTTP_201_CREATED)
+async def criar_evolucao(
+    paciente_id: int,
+    body: EvolucaoCreateBody,
+    profissional_id: int = Depends(auth.get_current_profissional_id),
+):
+    data_reg = body.data_registro or date.today()
+    async with db.pool.acquire() as conn:
+        paciente = await conn.fetchval(
+            "SELECT id FROM pacientes WHERE id = $1 AND profissional_id = $2",
+            paciente_id,
+            profissional_id,
+        )
+        if paciente is None:
+            raise HTTPException(status_code=404, detail="Paciente não encontrado")
+
+        novo_id = await conn.fetchval(
+            """
+            INSERT INTO prontuario_evolucoes (
+                profissional_id, paciente_id, sessao_id, data_registro,
+                demanda, intervencao, evolucao, encaminhamentos, notas_confidenciais
+            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+            RETURNING id
+            """,
+            profissional_id,
+            paciente_id,
+            body.sessao_id,
+            data_reg,
+            body.demanda,
+            body.intervencao,
+            body.evolucao,
+            body.encaminhamentos,
+            body.notas_confidenciais,
+        )
+    return {"id": novo_id, "status": "criado"}
+
+
+class DocumentoEmitirBody(BaseModel):
+    tipo: str  # 'declaracao_comparecimento', 'atestado_psicologico', 'relatorio_psicologico', 'encaminhamento'
+    titulo: str
+    conteudo_texto: str
+    data_emissao: date | None = None
+
+
+@app.get("/pacientes/{paciente_id}/documentos")
+async def listar_documentos_paciente(
+    paciente_id: int, profissional_id: int = Depends(auth.get_current_profissional_id)
+):
+    async with db.pool.acquire() as conn:
+        rows = await conn.fetch(
+            """
+            SELECT id, tipo, titulo, conteudo_texto, data_emissao, token_validacao, criado_em
+            FROM documentos_psicologicos
+            WHERE paciente_id = $1 AND profissional_id = $2
+            ORDER BY data_emissao DESC, id DESC
+            """,
+            paciente_id,
+            profissional_id,
+        )
+    return [dict(r) for r in rows]
+
+
+@app.post("/pacientes/{paciente_id}/documentos", status_code=status.HTTP_201_CREATED)
+async def emitir_documento_paciente(
+    paciente_id: int,
+    body: DocumentoEmitirBody,
+    profissional_id: int = Depends(auth.get_current_profissional_id),
+):
+    data_emissao = body.data_emissao or date.today()
+    token_validacao = secrets.token_urlsafe(32)
+
+    async with db.pool.acquire() as conn:
+        paciente = await conn.fetchval(
+            "SELECT id FROM pacientes WHERE id = $1 AND profissional_id = $2",
+            paciente_id,
+            profissional_id,
+        )
+        if paciente is None:
+            raise HTTPException(status_code=404, detail="Paciente não encontrado")
+
+        novo_id = await conn.fetchval(
+            """
+            INSERT INTO documentos_psicologicos (
+                profissional_id, paciente_id, tipo, titulo, conteudo_texto, data_emissao, token_validacao
+            ) VALUES ($1, $2, $3, $4, $5, $6, $7)
+            RETURNING id
+            """,
+            profissional_id,
+            paciente_id,
+            body.tipo,
+            body.titulo,
+            body.conteudo_texto,
+            data_emissao,
+            token_validacao,
+        )
+    return {"id": novo_id, "token_validacao": token_validacao}
+
+
+@app.get("/publico/documentos/validar/{token}")
+async def validar_documento_publico(token: str):
+    async with db.pool.acquire() as conn:
+        doc = await conn.fetchrow("SELECT * FROM fn_validar_documento_publico($1)", token)
+    if doc is None:
+        raise HTTPException(status_code=404, detail="Documento inválido ou não encontrado")
+    return dict(doc)
+
 @app.get("/health")
 async def health():
     async with db.pool.acquire() as conn:
