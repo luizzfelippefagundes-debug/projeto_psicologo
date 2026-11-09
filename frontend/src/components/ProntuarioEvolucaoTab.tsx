@@ -1,21 +1,75 @@
 "use client";
 
-import { useState, useRef, useEffect } from "react";
+import { useState } from "react";
 import {
   Plus,
   FileText,
   Lock,
-  Sparkles,
   ChevronDown,
   ChevronUp,
-  Mic,
-  Square,
-  Loader2,
-  X,
-  Volume2,
-  CheckCircle,
+  Bookmark,
+  Check,
+  RotateCcw,
 } from "lucide-react";
 import type { EvolucaoProntuario } from "@/lib/api";
+
+interface TemplateCFP {
+  id: string;
+  nome: string;
+  descricao: string;
+  demanda: string;
+  intervencao: string;
+  evolucao: string;
+  encaminhamentos: string;
+}
+
+const TEMPLATES_CFP: TemplateCFP[] = [
+  {
+    id: "acompanhamento",
+    nome: "Sessão de Acompanhamento",
+    descricao: "Rotina clínica semanal",
+    demanda: "Paciente compareceu à sessão dando continuidade ao acompanhamento psicoterapêutico. Relatou os eventos e demandas emocionais vivenciados durante a semana.",
+    intervencao: "Escuta clínica qualificada, acolhimento psicoterapêutico e intervenção reflexiva sobre padrões de pensamento e comportamento observados.",
+    evolucao: "Paciente manteve bom engajamento no enquadre terapêutico, demonstrando capacidade de autorreflexão, diálogo colaborativo e estabilidade emocional.",
+    encaminhamentos: "Manutenção do acompanhamento semanal no horário habitual.",
+  },
+  {
+    id: "primeira_sessao",
+    nome: "Primeira Sessão / Acolhimento",
+    descricao: "Anamnese inicial e enquadre",
+    demanda: "Primeira consulta de avaliação inicial e acolhimento psicoterapêutico. Paciente buscou atendimento apresentando queixa principal de...",
+    intervencao: "Acolhimento da demanda inicial, levantamento do histórico de vida e sintomas, estabelecimento de rapport e apresentação do contrato terapêutico e sigilo profissional.",
+    evolucao: "Paciente receptivo ao enquadre proposto, demonstrando abertura e clareza ao compartilhar suas expectativas com o processo terapêutico.",
+    encaminhamentos: "Definição do contrato de atendimento e agendamento dos horários fixos semanais.",
+  },
+  {
+    id: "tcc",
+    nome: "TCC / Reestruturação",
+    descricao: "Identificação de pensamentos automáticos",
+    demanda: "Paciente relatou episódios recentes de sobrecarga e pensamentos automáticos disfuncionais diante de situações cotidianas.",
+    intervencao: "Identificação de distorções cognitivas (catastrofização e generalização excessiva) e aplicação de técnicas de reestruturação cognitiva com questionamento socrático.",
+    evolucao: "Paciente conseguiu reconhecer os gatilhos dos pensamentos automáticos e formulou pensamentos alternativos mais funcionais.",
+    encaminhamentos: "Prática do Registro de Pensamentos Disfuncionais (RPD) durante a semana para discussão na próxima sessão.",
+  },
+  {
+    id: "ansiedade_crise",
+    nome: "Manejo de Ansiedade / Crise",
+    descricao: "Regulação emocional e aterramento",
+    demanda: "Paciente apresentou relato de elevação significativa dos níveis de ansiedade e tensão corporal nos últimos dias.",
+    intervencao: "Psicoeducação sobre o ciclo da ansiedade, aplicação guiada de respiração diafragmática e técnica de aterramento sensorial (grounding 5-4-3-2-1).",
+    evolucao: "Paciente respondeu positivamente ao manejo, apresentando desaceleração do ritmo respiratório e redução perceptível da tensão corporal ao final da sessão.",
+    encaminhamentos: "Orientações sobre higiene do sono e utilização das técnicas de respiração como recurso de autorregulação.",
+  },
+  {
+    id: "alta",
+    nome: "Encerramento / Alta",
+    descricao: "Consolidação e prevenção de recaída",
+    demanda: "Sessão dedicada à revisão do percurso psicoterapêutico, objetivos alcançados e consolidação de ferramentas de autonomia.",
+    intervencao: "Retrospectiva dos marcos terapêuticos desenvolvidos, identificação dos recursos internos adquiridos e elaboração do plano de prevenção de recaídas.",
+    evolucao: "Paciente expressou sentimento de empoderamento pessoal, clareza sobre suas conquistas e segurança para seguir de forma autônoma.",
+    encaminhamentos: "Conclusão do processo terapêutico (alta acordada), mantendo canal aberto para acompanhamento pontual sob demanda.",
+  },
+];
 
 export function ProntuarioEvolucaoTab({
   pacienteId,
@@ -28,18 +82,7 @@ export function ProntuarioEvolucaoTab({
   const [mostrandoForm, setMostrandoForm] = useState(false);
   const [salvando, setSalvando] = useState(false);
   const [expandidoId, setExpandidoId] = useState<number | null>(evolucoesIniciais[0]?.id ?? null);
-
-  // Modal de IA (Gravação de Áudio Real ou Texto)
-  const [modalIAAberto, setModalIAAberto] = useState(false);
-  const [gravando, setGravando] = useState(false);
-  const [tempoGravacao, setTempoGravacao] = useState(0);
-  const [processandoIA, setProcessandoIA] = useState(false);
-  const [relatoLivre, setRelatoLivre] = useState("");
-  const [audioGravadoBlob, setAudioGravadoBlob] = useState<Blob | null>(null);
-
-  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
-  const audioChunksRef = useRef<Blob[]>([]);
-  const timerRef = useRef<NodeJS.Timeout | null>(null);
+  const [modeloSelecionado, setModeloSelecionado] = useState<string | null>(null);
 
   // Campos Oficiais CFP
   const [demanda, setDemanda] = useState("");
@@ -48,117 +91,22 @@ export function ProntuarioEvolucaoTab({
   const [encaminhamentos, setEncaminhamentos] = useState("");
   const [notasConfidenciais, setNotasConfidenciais] = useState("");
 
-  useEffect(() => {
-    return () => {
-      if (timerRef.current) clearInterval(timerRef.current);
-    };
-  }, []);
-
-  async function iniciarGravacao() {
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const mediaRecorder = new MediaRecorder(stream, { mimeType: "audio/webm" });
-      audioChunksRef.current = [];
-      setAudioGravadoBlob(null);
-
-      mediaRecorder.ondataavailable = (event) => {
-        if (event.data.size > 0) {
-          audioChunksRef.current.push(event.data);
-        }
-      };
-
-      mediaRecorder.onstop = () => {
-        const audioBlob = new Blob(audioChunksRef.current, { type: "audio/webm" });
-        setAudioGravadoBlob(audioBlob);
-      };
-
-      mediaRecorder.start(200);
-      mediaRecorderRef.current = mediaRecorder;
-      setGravando(true);
-      setTempoGravacao(0);
-
-      timerRef.current = setInterval(() => {
-        setTempoGravacao((t) => t + 1);
-      }, 1000);
-    } catch (err) {
-      alert("Permissão de microfone não concedida ou dispositivo não encontrado. Você pode digitar ou colar o relato na caixa de texto.");
-    }
-  }
-
-  function pararGravacao() {
-    if (timerRef.current) {
-      clearInterval(timerRef.current);
-      timerRef.current = null;
-    }
-    setGravando(false);
-
-    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
-      mediaRecorderRef.current.stop();
-      mediaRecorderRef.current.stream.getTracks().forEach((track) => track.stop());
-      mediaRecorderRef.current = null;
-    }
-  }
-
-  async function processarComIA() {
-    // 1. Se tem áudio gravado, envia o arquivo de áudio direto
-    if (audioGravadoBlob && audioGravadoBlob.size > 500) {
-      setProcessandoIA(true);
-      try {
-        const formData = new FormData();
-        formData.append("audio", audioGravadoBlob, "gravacao.webm");
-
-        const res = await fetch("/api/ia/transcrever-audio", {
-          method: "POST",
-          body: formData,
-        });
-
-        if (!res.ok) throw new Error("Erro no processamento de áudio");
-        const dados = await res.json();
-        aplicarDadosNoFormulario(dados);
-        return;
-      } catch (e) {
-        console.error("Falha ao enviar áudio", e);
-      } finally {
-        setProcessandoIA(false);
-      }
-    }
-
-    // 2. Se tem texto digitado
-    const textoParaEnviar = relatoLivre.trim();
-    if (!textoParaEnviar) {
-      alert("Por favor, grave sua voz no microfone ou digite o relato da consulta na caixa.");
-      return;
-    }
-
-    setProcessandoIA(true);
-    try {
-      const res = await fetch("/api/ia/estruturar-evolucao", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ relato: textoParaEnviar }),
-      });
-
-      if (!res.ok) throw new Error("Erro na IA");
-      const dados = await res.json();
-      aplicarDadosNoFormulario(dados);
-    } catch {
-      alert("Falha ao estruturar com a IA. Você pode preencher os campos diretamente.");
-    } finally {
-      setProcessandoIA(false);
-    }
-  }
-
-  function aplicarDadosNoFormulario(dados: any) {
-    if (dados.demanda) setDemanda(dados.demanda);
-    if (dados.intervencao) setIntervencao(dados.intervencao);
-    if (dados.evolucao) setEvolucao(dados.evolucao);
-    if (dados.encaminhamentos) setEncaminhamentos(dados.encaminhamentos);
-    if (dados.notas_confidenciais) setNotasConfidenciais(dados.notas_confidenciais);
-
-    setModalIAAberto(false);
-    setAudioGravadoBlob(null);
-    setRelatoLivre("");
+  function aplicarModelo(tpl: TemplateCFP) {
+    setDemanda(tpl.demanda);
+    setIntervencao(tpl.intervencao);
+    setEvolucao(tpl.evolucao);
+    setEncaminhamentos(tpl.encaminhamentos);
+    setModeloSelecionado(tpl.id);
     setMostrandoForm(true);
+  }
+
+  function limparFormulario() {
+    setDemanda("");
+    setIntervencao("");
+    setEvolucao("");
+    setEncaminhamentos("");
+    setNotasConfidenciais("");
+    setModeloSelecionado(null);
   }
 
   async function handleSalvar(e: React.FormEvent) {
@@ -200,11 +148,7 @@ export function ProntuarioEvolucaoTab({
       setEvolucoes([nova, ...evolucoes]);
       setExpandidoId(id);
       setMostrandoForm(false);
-      setDemanda("");
-      setIntervencao("");
-      setEvolucao("");
-      setEncaminhamentos("");
-      setNotasConfidenciais("");
+      limparFormulario();
     } catch {
       alert("Falha ao registrar evolução no prontuário.");
     } finally {
@@ -212,188 +156,93 @@ export function ProntuarioEvolucaoTab({
     }
   }
 
-  function formatarTempo(segundos: number) {
-    const mins = Math.floor(segundos / 60);
-    const segs = segundos % 60;
-    return `${mins.toString().padStart(2, "0")}:${segs.toString().padStart(2, "0")}`;
-  }
-
   return (
     <div className="space-y-6">
+      {/* Cabeçalho */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h3 className="text-base font-bold text-fg">Prontuário & Evolução Clínica (Padrão CFP)</h3>
           <p className="text-xs text-muted">
-            Estruturado conforme a Resolução CFP nº 01/2009. Fale livremente ou digite.
+            Estruturado conforme a Resolução CFP nº 01/2009. Preenchimento rápido e seguro com modelos clínicos.
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        {!mostrandoForm && (
           <button
             type="button"
-            onClick={() => setModalIAAberto(true)}
-            className="flex items-center gap-2 rounded-xl bg-gradient-to-r from-accent to-accent-dark px-4 py-2 text-xs font-bold text-white shadow hover:opacity-95 transition cursor-pointer"
-            title="Ditar por voz ou colar notas brutas para a IA estruturar no padrão CFP"
+            onClick={() => {
+              limparFormulario();
+              setMostrandoForm(true);
+            }}
+            className="flex items-center gap-1.5 rounded-xl bg-accent px-4 py-2 text-xs font-bold text-white shadow-sm hover:opacity-95 transition cursor-pointer"
           >
-            <Mic className="size-4" />
-            <span>Ditar com IA</span>
-            <Sparkles className="size-3.5 text-gold" />
+            <Plus className="size-3.5" />
+            Nova Evolução
           </button>
+        )}
+      </div>
 
-          {!mostrandoForm && (
+      {/* Barra de Modelos Rápidos Clínicos */}
+      <div className="rounded-2xl border border-border bg-card/60 p-4 space-y-2.5">
+        <div className="flex items-center justify-between">
+          <span className="text-xs font-semibold text-fg flex items-center gap-1.5">
+            <Bookmark className="size-3.5 text-accent" />
+            Modelos de Evolução CFP:
+          </span>
+          <span className="text-[11px] text-muted">Clique para carregar a estrutura</span>
+        </div>
+
+        <div className="flex flex-wrap gap-2">
+          {TEMPLATES_CFP.map((tpl) => (
             <button
+              key={tpl.id}
               type="button"
-              onClick={() => setMostrandoForm(true)}
-              className="flex items-center gap-1.5 rounded-xl border border-border bg-background px-3 py-2 text-xs font-semibold text-fg hover:bg-accent-soft transition cursor-pointer"
+              onClick={() => aplicarModelo(tpl)}
+              className={`flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition cursor-pointer ${
+                modeloSelecionado === tpl.id && mostrandoForm
+                  ? "border-accent bg-accent/10 text-accent font-semibold"
+                  : "border-border bg-background hover:bg-accent-soft hover:text-fg text-muted"
+              }`}
             >
-              <Plus className="size-3.5" />
-              Digitar
+              <span>{tpl.nome}</span>
+              {modeloSelecionado === tpl.id && mostrandoForm && <Check className="size-3 text-accent" />}
             </button>
-          )}
+          ))}
         </div>
       </div>
 
-      {/* MODAL INTELIGENTE DE IA */}
-      {modalIAAberto && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 animate-aparecer">
-          <div className="w-full max-w-lg rounded-3xl border border-border bg-card p-6 shadow-2xl space-y-4">
-            <div className="flex items-center justify-between border-b border-border pb-3">
-              <div className="flex items-center gap-2">
-                <div className="grid size-8 place-items-center rounded-xl bg-accent/10 text-accent">
-                  <Sparkles className="size-4" />
-                </div>
-                <div>
-                  <h4 className="text-sm font-bold text-fg">Assistente de Prontuário CFP</h4>
-                  <p className="text-[11px] text-muted">Grave seu áudio ou digite o resumo da sessão</p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  pararGravacao();
-                  setModalIAAberto(false);
-                }}
-                className="rounded-full p-1 text-muted hover:bg-accent-soft hover:text-fg"
-              >
-                <X className="size-4" />
-              </button>
-            </div>
-
-            {/* Gravação de Áudio via Microfone */}
-            <div className="rounded-2xl border border-border bg-background/50 p-5 text-center space-y-3">
-              {gravando ? (
-                <div className="space-y-3">
-                  <div className="flex items-center justify-center gap-2 text-xs font-bold text-red-600 animate-pulse">
-                    <span className="size-3 rounded-full bg-red-600 animate-ping" />
-                    Gravando seu microfone... ({formatarTempo(tempoGravacao)})
-                  </div>
-                  <button
-                    type="button"
-                    onClick={pararGravacao}
-                    className="mx-auto flex items-center gap-2 rounded-full bg-red-600 px-6 py-2.5 text-xs font-bold text-white shadow hover:bg-red-700 transition cursor-pointer"
-                  >
-                    <Square className="size-3.5 fill-white" />
-                    Concluir Gravação
-                  </button>
-                </div>
-              ) : audioGravadoBlob ? (
-                <div className="space-y-2">
-                  <div className="flex items-center justify-center gap-2 text-xs font-bold text-green-600">
-                    <CheckCircle className="size-4" />
-                    Áudio gravado com sucesso ({formatarTempo(tempoGravacao)})
-                  </div>
-                  <div className="flex justify-center gap-2 pt-1">
-                    <button
-                      type="button"
-                      onClick={iniciarGravacao}
-                      className="text-xs text-muted hover:text-fg underline cursor-pointer"
-                    >
-                      Gravar novamente
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <div className="space-y-2">
-                  <button
-                    type="button"
-                    onClick={iniciarGravacao}
-                    className="mx-auto flex items-center gap-2 rounded-full bg-accent px-5 py-2.5 text-xs font-bold text-white shadow hover:opacity-90 transition cursor-pointer"
-                  >
-                    <Mic className="size-4" />
-                    Iniciar Gravação no Microfone
-                  </button>
-                  <p className="text-[11px] text-muted">
-                    Fale em 1 minuto o que aconteceu no atendimento (queixa, técnicas, evolução...)
-                  </p>
-                </div>
-              )}
-            </div>
-
-            {/* Ou digite / cole notas */}
-            <div>
-              <div className="flex items-center justify-between mb-1">
-                <label className="text-xs font-semibold text-fg">
-                  Ou digite/cole suas anotações soltas:
-                </label>
-                {audioGravadoBlob && (
-                  <span className="text-[10px] text-green-600 font-semibold">
-                    (Áudio pronto para envio)
-                  </span>
-                )}
-              </div>
-              <textarea
-                rows={3}
-                value={relatoLivre}
-                onChange={(e) => setRelatoLivre(e.target.value)}
-                placeholder="Exemplo: Mariana veio queixando-se de ansiedade no trabalho e pensamentos catastróficos. Fizemos reestruturação cognitiva e respiração guiada. Ela se acalmou e combinamos diário de pensamentos para a próxima semana..."
-                className="w-full rounded-xl border border-border bg-background p-3 text-xs text-fg focus:outline-none focus:ring-1 focus:ring-accent"
-              />
-            </div>
-
-            {/* Ações */}
-            <div className="flex items-center justify-between pt-2">
-              <span className="text-[11px] text-muted flex items-center gap-1">
-                <Volume2 className="size-3.5 text-accent" />
-                Estrutura automática padrão CFP
-              </span>
-              <button
-                type="button"
-                disabled={processandoIA || (!audioGravadoBlob && !relatoLivre.trim())}
-                onClick={processarComIA}
-                className="flex items-center gap-2 rounded-xl bg-accent px-5 py-2.5 text-xs font-bold text-white shadow hover:opacity-90 transition cursor-pointer disabled:opacity-50"
-              >
-                {processandoIA ? (
-                  <>
-                    <Loader2 className="size-3.5 animate-spin" />
-                    Estruturando Prontuário...
-                  </>
-                ) : (
-                  <>
-                    <Sparkles className="size-3.5 text-gold" />
-                    Gerar Prontuário CFP
-                  </>
-                )}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
+      {/* FORMULÁRIO CFP */}
       {mostrandoForm && (
         <form onSubmit={handleSalvar} className="rounded-2xl border border-border bg-card p-5 space-y-4 shadow-sm animate-aparecer">
           <div className="flex items-center justify-between border-b border-border pb-3">
-            <h4 className="text-sm font-bold text-fg flex items-center gap-2">
+            <div className="flex items-center gap-2">
               <FileText className="size-4 text-accent" />
-              Registro de Atendimento
-              {demanda && <span className="rounded-full bg-accent/10 px-2 py-0.5 text-[10px] font-bold text-accent">Preenchido com IA</span>}
-            </h4>
-            <button
-              type="button"
-              onClick={() => setMostrandoForm(false)}
-              className="text-xs text-muted hover:text-fg cursor-pointer"
-            >
-              Cancelar
-            </button>
+              <h4 className="text-sm font-bold text-fg">Registro de Atendimento</h4>
+              {modeloSelecionado && (
+                <span className="rounded-full bg-accent/10 px-2 py-0.5 text-[10px] font-bold text-accent">
+                  Modelo aplicado
+                </span>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={limparFormulario}
+                className="flex items-center gap-1 text-[11px] text-muted hover:text-fg cursor-pointer"
+                title="Limpar campos"
+              >
+                <RotateCcw className="size-3" />
+                Limpar
+              </button>
+              <button
+                type="button"
+                onClick={() => setMostrandoForm(false)}
+                className="text-xs text-muted hover:text-fg cursor-pointer ml-2"
+              >
+                Cancelar
+              </button>
+            </div>
           </div>
 
           <div className="space-y-3">
@@ -405,7 +254,7 @@ export function ProntuarioEvolucaoTab({
                 rows={2}
                 value={demanda}
                 onChange={(e) => setDemanda(e.target.value)}
-                placeholder="Ex: Paciente relata aumento de sintomas ansiosos e insônia..."
+                placeholder="Ex: Paciente compareceu à sessão relatando..."
                 className="w-full rounded-xl border border-border bg-background p-3 text-xs text-fg focus:outline-none focus:ring-1 focus:ring-accent"
                 required
               />
@@ -419,7 +268,7 @@ export function ProntuarioEvolucaoTab({
                 rows={2}
                 value={intervencao}
                 onChange={(e) => setIntervencao(e.target.value)}
-                placeholder="Ex: Reestruturação cognitiva de pensamentos disfuncionais..."
+                placeholder="Ex: Escuta clínica qualificada, acolhimento psicoterapêutico..."
                 className="w-full rounded-xl border border-border bg-background p-3 text-xs text-fg focus:outline-none focus:ring-1 focus:ring-accent"
                 required
               />
@@ -433,7 +282,7 @@ export function ProntuarioEvolucaoTab({
                 rows={2}
                 value={evolucao}
                 onChange={(e) => setEvolucao(e.target.value)}
-                placeholder="Ex: Paciente demonstrou compreensão da técnica..."
+                placeholder="Ex: Paciente manteve bom engajamento no enquadre terapêutico..."
                 className="w-full rounded-xl border border-border bg-background p-3 text-xs text-fg focus:outline-none focus:ring-1 focus:ring-accent"
                 required
               />
@@ -447,7 +296,7 @@ export function ProntuarioEvolucaoTab({
                 type="text"
                 value={encaminhamentos}
                 onChange={(e) => setEncaminhamentos(e.target.value)}
-                placeholder="Ex: Registro diário de pensamentos; retorno regular agendado."
+                placeholder="Ex: Manutenção das sessões semanais; diário de pensamentos."
                 className="w-full rounded-xl border border-border bg-background px-3 py-2 text-xs text-fg focus:outline-none focus:ring-1 focus:ring-accent"
               />
             </div>
@@ -492,7 +341,7 @@ export function ProntuarioEvolucaoTab({
           <FileText className="mx-auto size-8 text-muted mb-2 opacity-50" />
           <p className="text-sm font-semibold text-fg">Nenhuma evolução registrada ainda</p>
           <p className="text-xs text-muted mt-1">
-            Clique em <strong>"Ditar com IA"</strong> ou "Digitar" para registrar a sessão nos padrões éticos do CFP.
+            Escolha um dos <strong>Modelos Rápidos</strong> acima ou clique em <strong>"Nova Evolução"</strong> para registrar.
           </p>
         </div>
       ) : (
