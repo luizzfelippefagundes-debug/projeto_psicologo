@@ -1,15 +1,35 @@
 "use client";
 
 import { useState } from "react";
-import { Plus, Award, Printer, ExternalLink, Check, Copy, ShieldCheck } from "lucide-react";
+import { Plus, Award, Printer, Check, Copy, ShieldCheck, FileText, Calendar, Clock } from "lucide-react";
 import type { DocumentoPsicologico } from "@/lib/api";
 
 const TIPOS = [
-  { id: "declaracao_comparecimento", label: "Declaração de Comparecimento" },
-  { id: "atestado_psicologico", label: "Atestado Psicológico" },
-  { id: "relatorio_psicologico", label: "Relatório Psicológico" },
-  { id: "encaminhamento", label: "Encaminhamento" },
+  { id: "declaracao_comparecimento", label: "Declaração de Comparecimento (Trabalho/Escola)" },
+  { id: "atestado_psicologico", label: "Atestado Psicológico (Afastamento/Saúde Mental)" },
+  { id: "relatorio_psicologico", label: "Relatório Psicológico (Norma CFP 06/2019)" },
+  { id: "encaminhamento", label: "Encaminhamento Clínico (Psiquiatria/Médico)" },
 ] as const;
+
+function obterTextoPadrao(tipo: string, pacienteNome: string, dataStr: string) {
+  if (tipo === "declaracao_comparecimento") {
+    return `Declaro para os devidos fins de comprovação de presença que o(a) paciente ${pacienteNome} compareceu à sessão de atendimento psicológico clínico individual no dia ${dataStr}, com duração regulamentar de 50 minutos.\n\nDocumento emitido a pedido do(a) interessado(a) para fins de justificativa de ausência, resguardado o sigilo diagnóstico em estrita consonância com o Código de Ética Profissional do Psicólogo e a Resolução CFP nº 06/2019.`;
+  }
+  if (tipo === "atestado_psicologico") {
+    return `Atesto para os devidos fins que o(a) paciente ${pacienteNome} encontra-se sob acompanhamento psicológico clínico regular nesta data, apresentando condições clínicas que justificam o seu afastamento temporário de suas atividades habituais pelo período de ___ dias a contar de ${dataStr}.\n\nEste documento tem caráter sigiloso e foi emitido em conformidade com as diretrizes da Resolução CFP nº 06/2019 do Conselho Federal de Psicologia.`;
+  }
+  if (tipo === "relatorio_psicologico") {
+    return `1. IDENTIFICAÇÃO\nNome: ${pacienteNome}\nFinalidade: Comprovação e acompanhamento do processo terapêutico\nAutor: Psicólogo(a) Clínico Responsável\n\n2. DESCRIÇÃO DA DEMANDA\nO(A) paciente compareceu aos atendimentos com queixa inicial relacionada a...\n\n3. PROCEDIMENTO\nForam realizadas sessões clínicas individuais com frequência semanal, fundamentadas em escuta qualificada e intervenções psicoterapêuticas.\n\n4. ANÁLISE\nDurante as sessões, observou-se evolução do quadro terapêutico, demonstrando recursos de enfrentamento e adesão ao manejo clínico.\n\n5. CONCLUSÃO\nCom base no acompanhamento realizado, orienta-se a continuidade do processo psicoterapêutico para consolidação dos ganhos clínicos.`;
+  }
+  return `Ao(À) Colega Profissional de Saúde / Médico(a) Assistente,\n\nEncaminho para avaliação clínica e acompanhamento multidisciplinar o(a) paciente ${pacienteNome}, que se encontra em atendimento psicológico clínico neste consultório.\n\nMotivo do Encaminhamento:\nNo curso do acompanhamento clínico, identificou-se necessidade de avaliação médica complementar devido a queixas e sintomas de...\n\nColoco-me à inteira disposição para contato e discussão conjunta do caso, visando a melhor assistência integrada ao paciente.\n\nAtenciosamente,`;
+}
+
+function obterTituloPadrao(tipo: string) {
+  if (tipo === "declaracao_comparecimento") return "Declaração de Comparecimento";
+  if (tipo === "atestado_psicologico") return "Atestado Psicológico";
+  if (tipo === "relatorio_psicologico") return "Relatório Psicológico";
+  return "Encaminhamento Clínico";
+}
 
 export function DocumentosTab({
   pacienteId,
@@ -22,37 +42,21 @@ export function DocumentosTab({
 }) {
   const [documentos, setDocumentos] = useState<DocumentoPsicologico[]>(documentosIniciais);
   const [mostrandoForm, setMostrandoForm] = useState(false);
+  const hoje = new Date();
+  const dataHojeStr = `${String(hoje.getDate()).padStart(2, "0")}/${String(hoje.getMonth() + 1).padStart(2, "0")}/${hoje.getFullYear()}`;
+  const dataHojeISO = hoje.toISOString().split("T")[0];
+
   const [tipo, setTipo] = useState<string>("declaracao_comparecimento");
-  const [titulo, setTitulo] = useState("Declaração de Comparecimento");
-  const [conteudo, setConteudo] = useState(
-    `Declaro para os devidos fins que ${pacienteNome} compareceu à sessão de atendimento psicológico nesta data, no período das __:__ às __:__.`
-  );
+  const [titulo, setTitulo] = useState(obterTituloPadrao("declaracao_comparecimento"));
+  const [dataEmissao, setDataEmissao] = useState(dataHojeISO);
+  const [conteudo, setConteudo] = useState(obterTextoPadrao("declaracao_comparecimento", pacienteNome, dataHojeStr));
   const [salvando, setSalvando] = useState(false);
   const [copiadoId, setCopiadoId] = useState<number | null>(null);
 
   function trocarTipo(novoTipo: string) {
     setTipo(novoTipo);
-    if (novoTipo === "declaracao_comparecimento") {
-      setTitulo("Declaração de Comparecimento");
-      setConteudo(
-        `Declaro para os devidos fins que ${pacienteNome} compareceu à sessão de atendimento psicológico nesta data, no período das __:__ às __:__.`
-      );
-    } else if (novoTipo === "atestado_psicologico") {
-      setTitulo("Atestado Psicológico");
-      setConteudo(
-        `Atesto para os devidos fins que ${pacienteNome} encontra-se em acompanhamento psicológico regular, necessitando de afastamento de suas atividades por __ dias a contar desta data por motivos de saúde mental.`
-      );
-    } else if (novoTipo === "relatorio_psicologico") {
-      setTitulo("Relatório Psicológico");
-      setConteudo(
-        `RELATÓRIO PSICOLÓGICO\n\n1. Identificação\nPaciente: ${pacienteNome}\n\n2. Descrição da Demanda\n...\n\n3. Procedimento e Análise\n...\n\n4. Conclusão\n...`
-      );
-    } else {
-      setTitulo("Encaminhamento Profissional");
-      setConteudo(
-        `Ao profissional de saúde / médico psiquiatra,\n\nEncaminho o(a) paciente ${pacienteNome} para avaliação e conduta complementar em decorrência de quadro clínico com queixas de...\n\nAtenciosamente,`
-      );
-    }
+    setTitulo(obterTituloPadrao(novoTipo));
+    setConteudo(obterTextoPadrao(novoTipo, pacienteNome, dataHojeStr));
   }
 
   async function handleEmitir(e: React.FormEvent) {
@@ -66,6 +70,7 @@ export function DocumentosTab({
           tipo,
           titulo,
           conteudo_texto: conteudo,
+          data_emissao: dataEmissao,
         }),
       });
 
@@ -77,7 +82,7 @@ export function DocumentosTab({
         tipo: tipo as any,
         titulo,
         conteudo_texto: conteudo,
-        data_emissao: new Date().toISOString().split("T")[0],
+        data_emissao: dataEmissao,
         token_validacao,
         criado_em: new Date().toISOString(),
       };
@@ -95,47 +100,7 @@ export function DocumentosTab({
     const url = `${window.location.origin}/validar/${token}`;
     navigator.clipboard.writeText(url);
     setCopiadoId(id);
-    setTimeout(() => setCopiadoId(null), 2000);
-  }
-
-  function imprimirDocumento(doc: DocumentoPsicologico) {
-    const janela = window.open("", "_blank");
-    if (!janela) return;
-
-    janela.document.write(`
-      <!DOCTYPE html>
-      <html>
-        <head>
-          <title>${doc.titulo}</title>
-          <style>
-            body { font-family: 'Times New Roman', serif; margin: 40mm 25mm 25mm 25mm; line-height: 1.6; font-size: 14pt; }
-            .cabecalho { text-align: center; border-bottom: 1px solid #ccc; padding-bottom: 15px; margin-bottom: 30px; }
-            .titulo { font-size: 16pt; font-weight: bold; text-transform: uppercase; margin-bottom: 25px; text-align: center; }
-            .conteudo { text-align: justify; margin-bottom: 40px; white-space: pre-wrap; }
-            .rodape { margin-top: 60px; text-align: center; }
-            .linha-assinatura { width: 250px; border-top: 1px solid #000; margin: 0 auto 10px auto; }
-            .validacao { font-size: 8pt; color: #666; margin-top: 40px; text-align: center; border-top: 1px dashed #ccc; padding-top: 10px; }
-          </style>
-        </head>
-        <body>
-          <div class="cabecalho">
-            <h2 style="margin:0; font-size: 15pt;">CONSULTÓRIO DE PSICOLOGIA CLÍNICA</h2>
-          </div>
-          <div class="titulo">${doc.titulo}</div>
-          <div class="conteudo">${doc.conteudo_texto}</div>
-          <div class="rodape">
-            <div class="linha-assinatura"></div>
-            <div>Assinatura do Profissional</div>
-          </div>
-          <div class="validacao">
-            Documento emitido digitalmente via Noroeste Clinic.<br>
-            Autenticidade verificável em: ${window.location.origin}/validar/${doc.token_validacao}
-          </div>
-          <script>window.print();</script>
-        </body>
-      </html>
-    `);
-    janela.document.close();
+    setTimeout(() => setCopiadoId(null), 2500);
   }
 
   return (
@@ -144,7 +109,7 @@ export function DocumentosTab({
         <div>
           <h3 className="text-base font-bold text-fg">Documentos Oficiais & Atestados</h3>
           <p className="text-xs text-muted">
-            Emita declarações, atestados e relatórios com link de autenticação pública digital.
+            Emita declarações, atestados e relatórios em PDF timbrado com validação digital (Resolução CFP nº 06/2019).
           </p>
         </div>
         {!mostrandoForm && (
@@ -154,7 +119,7 @@ export function DocumentosTab({
             className="flex items-center gap-2 rounded-xl bg-accent px-4 py-2 text-xs font-bold text-white shadow-sm hover:opacity-90 transition cursor-pointer"
           >
             <Plus className="size-4" />
-            Emitir Documento
+            Novo Documento Oficial
           </button>
         )}
       </div>
@@ -164,15 +129,15 @@ export function DocumentosTab({
           <div className="flex items-center justify-between border-b border-border pb-3">
             <h4 className="text-sm font-bold text-fg flex items-center gap-2">
               <Award className="size-4 text-accent" />
-              Novo Documento
+              Emitir Novo Documento Clínico
             </h4>
             <button type="button" onClick={() => setMostrandoForm(false)} className="text-xs text-muted hover:text-fg">
               Cancelar
             </button>
           </div>
 
-          <div className="grid gap-4 sm:grid-cols-2">
-            <div>
+          <div className="grid gap-4 sm:grid-cols-3">
+            <div className="sm:col-span-1">
               <label className="block text-xs font-semibold text-fg mb-1">Tipo de Documento</label>
               <select
                 value={tipo}
@@ -186,8 +151,9 @@ export function DocumentosTab({
                 ))}
               </select>
             </div>
-            <div>
-              <label className="block text-xs font-semibold text-fg mb-1">Título do Documento</label>
+
+            <div className="sm:col-span-1">
+              <label className="block text-xs font-semibold text-fg mb-1">Título Oficial</label>
               <input
                 type="text"
                 value={titulo}
@@ -196,20 +162,40 @@ export function DocumentosTab({
                 required
               />
             </div>
+
+            <div className="sm:col-span-1">
+              <label className="block text-xs font-semibold text-fg mb-1">Data de Emissão</label>
+              <input
+                type="date"
+                value={dataEmissao}
+                onChange={(e) => setDataEmissao(e.target.value)}
+                className="w-full rounded-xl border border-border bg-background px-3 py-2 text-xs text-fg focus:outline-none focus:ring-1 focus:ring-accent"
+                required
+              />
+            </div>
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-fg mb-1">Texto do Documento</label>
+            <div className="flex items-center justify-between mb-1">
+              <label className="text-xs font-semibold text-fg">Texto do Documento (Editável)</label>
+              <button
+                type="button"
+                onClick={() => setConteudo(obterTextoPadrao(tipo, pacienteNome, dataHojeStr))}
+                className="text-[11px] text-accent hover:underline"
+              >
+                Restaurar Modelo CFP
+              </button>
+            </div>
             <textarea
-              rows={6}
+              rows={8}
               value={conteudo}
               onChange={(e) => setConteudo(e.target.value)}
-              className="w-full rounded-xl border border-border bg-background p-3 text-xs text-fg font-mono focus:outline-none focus:ring-1 focus:ring-accent"
+              className="w-full rounded-xl border border-border bg-background p-3 text-xs text-fg font-sans leading-relaxed focus:outline-none focus:ring-1 focus:ring-accent"
               required
             />
           </div>
 
-          <div className="flex justify-end gap-2 pt-2">
+          <div className="flex justify-end gap-2 pt-2 border-t border-border">
             <button
               type="button"
               onClick={() => setMostrandoForm(false)}
@@ -222,7 +208,7 @@ export function DocumentosTab({
               disabled={salvando}
               className="flex items-center gap-2 rounded-xl bg-accent px-5 py-2 text-xs font-bold text-white shadow-sm hover:opacity-90 disabled:opacity-50"
             >
-              {salvando ? "Emitindo..." : "Emitir e Gerar Chave de Validação"}
+              {salvando ? "Emitindo..." : "Emitir Documento Timbrado"}
             </button>
           </div>
         </form>
@@ -233,7 +219,7 @@ export function DocumentosTab({
           <Award className="mx-auto size-8 text-muted mb-2 opacity-50" />
           <p className="text-sm font-semibold text-fg">Nenhum documento emitido para este paciente</p>
           <p className="text-xs text-muted mt-1">
-            Clique em "Emitir Documento" para gerar declarações ou atestados formatados.
+            Clique em "Novo Documento Oficial" para gerar declarações, atestados ou relatórios em PDF.
           </p>
         </div>
       ) : (
@@ -260,7 +246,7 @@ export function DocumentosTab({
                 <button
                   type="button"
                   onClick={() => copiarLinkValidacao(doc.token_validacao, doc.id)}
-                  className="flex items-center gap-1.5 rounded-xl border border-border bg-background px-3 py-1.5 text-xs font-semibold text-fg hover:bg-accent-soft transition cursor-pointer"
+                  className="flex items-center gap-1.5 rounded-xl border border-border bg-background px-3 py-1.5 text-xs font-semibold text-fg hover:bg-sidebar transition cursor-pointer"
                   title="Copiar link de autenticidade para o paciente ou terceiro conferir"
                 >
                   {copiadoId === doc.id ? (
@@ -275,14 +261,17 @@ export function DocumentosTab({
                     </>
                   )}
                 </button>
-                <button
-                  type="button"
-                  onClick={() => imprimirDocumento(doc)}
+
+                <a
+                  href={`/documentos/${doc.id}/imprimir`}
+                  target="_blank"
+                  rel="noopener noreferrer"
                   className="flex items-center gap-1.5 rounded-xl bg-accent px-3 py-1.5 text-xs font-bold text-white shadow-sm hover:opacity-90 transition cursor-pointer"
+                  title="Abrir folha timbrada oficial pronta para impressão ou salvar em PDF"
                 >
                   <Printer className="size-3.5" />
-                  Imprimir / PDF
-                </button>
+                  <span>Imprimir / PDF</span>
+                </a>
               </div>
             </div>
           ))}

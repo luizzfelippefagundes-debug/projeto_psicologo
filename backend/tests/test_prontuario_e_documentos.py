@@ -85,3 +85,14 @@ async def test_api_criar_e_listar_evolucao_e_documento(cliente, dono):
     assert pub.status_code == 200
     assert pub.json()["paciente_nome"] == "Paciente Teste"
     assert pub.json()["profissional_crp"] == "CRP 16/999"
+
+    # 5. Obter detalhes completos para impressão
+    doc_id = doc_resp.json()["id"]
+    detalhes = await cliente.get(f"/documentos/{doc_id}", headers=H)
+    assert detalhes.status_code == 200
+    dados_doc = detalhes.json()
+    assert dados_doc["id"] == doc_id
+    assert dados_doc["profissional_nome"] == "Dra Ana"
+    assert dados_doc["paciente_nome"] == "Paciente Teste"
+    assert dados_doc["tipo"] == "declaracao_comparecimento"
+

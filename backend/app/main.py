@@ -200,6 +200,31 @@ async def emitir_documento_paciente(
     return {"id": novo_id, "token_validacao": token_validacao}
 
 
+@app.get("/documentos/{documento_id}")
+async def obter_detalhes_documento(
+    documento_id: int, profissional_id: int = Depends(auth.get_current_profissional_id)
+):
+    async with db.pool.acquire() as conn:
+        row = await conn.fetchrow(
+            """
+            SELECT d.id, d.tipo, d.titulo, d.conteudo_texto, d.data_emissao, d.token_validacao, d.criado_em,
+                   p.nome AS paciente_nome, p.cpf AS paciente_cpf,
+                   pr.nome AS profissional_nome, pr.crp AS profissional_crp,
+                   pr.cpf_cnpj AS profissional_cpf_cnpj, pr.endereco_consultorio, pr.especialidade
+            FROM documentos_psicologicos d
+            JOIN pacientes p ON p.id = d.paciente_id
+            JOIN profissionais pr ON pr.id = d.profissional_id
+            WHERE d.id = $1 AND d.profissional_id = $2
+            """,
+            documento_id,
+            profissional_id,
+        )
+    if row is None:
+        raise HTTPException(status_code=404, detail="Documento não encontrado")
+    return dict(row)
+
+
+
 @app.get("/publico/documentos/validar/{token}")
 async def validar_documento_publico(token: str):
     async with db.pool.acquire() as conn:
