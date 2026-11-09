@@ -6,13 +6,13 @@ import {
   FileText,
   Lock,
   Sparkles,
-  Check,
   ChevronDown,
   ChevronUp,
   Mic,
   Square,
   Loader2,
-  RefreshCw,
+  X,
+  Volume2,
 } from "lucide-react";
 import type { EvolucaoProntuario } from "@/lib/api";
 
@@ -28,15 +28,19 @@ export function ProntuarioEvolucaoTab({
   const [salvando, setSalvando] = useState(false);
   const [expandidoId, setExpandidoId] = useState<number | null>(evolucoesIniciais[0]?.id ?? null);
 
-  // Estados de IA e Gravação
+  // Modal de IA (Voz ou Texto Rápido)
+  const [modalIAAberto, setModalIAAberto] = useState(false);
   const [gravando, setGravando] = useState(false);
   const [tempoGravacao, setTempoGravacao] = useState(0);
   const [processandoIA, setProcessandoIA] = useState(false);
   const [relatoLivre, setRelatoLivre] = useState("");
-  const recognitionRef = useRef<any>(null);
-  const timerRef = useRef<NodeJS.Timeout | null>(null);
 
-  // Campos CFP
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const audioChunksRef = useRef<Blob[]>([]);
+  const timerRef = useRef<NodeJS.Timeout | null>(null);
+  const recognitionRef = useRef<any>(null);
+
+  // Campos Oficiais CFP
   const [demanda, setDemanda] = useState("");
   const [intervencao, setIntervencao] = useState("");
   const [evolucao, setEvolucao] = useState("");
@@ -46,69 +50,81 @@ export function ProntuarioEvolucaoTab({
   useEffect(() => {
     return () => {
       if (timerRef.current) clearInterval(timerRef.current);
-      if (recognitionRef.current) recognitionRef.current.stop();
+      if (recognitionRef.current) {
+        try {
+          recognitionRef.current.stop();
+        } catch {}
+      }
     };
   }, []);
 
-  function iniciarGravacaoVoz() {
-    // Web Speech API nativa (SpeechRecognition)
+  async function iniciarGravacao() {
+    // 1. Tenta SpeechRecognition nativo do navegador para transcrição ao vivo
     const SpeechRecognition =
       (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
 
-    if (!SpeechRecognition) {
-      const texto = prompt(
-        "Seu navegador não suporta ditado direto por voz. Digite ou cole suas anotações brutas para a IA estruturar:"
-      );
-      if (texto) processarComIA(texto);
-      return;
+    let usouSpeech = false;
+    if (SpeechRecognition) {
+      try {
+        const recognition = new SpeechRecognition();
+        recognition.lang = "pt-BR";
+        recognition.continuous = true;
+        recognition.interimResults = true;
+
+        recognition.onresult = (event: any) => {
+          let texto = "";
+          for (let i = 0; i < event.results.length; i++) {
+            texto += event.results[i][0].transcript + " ";
+          }
+          setRelatoLivre(texto);
+        };
+
+        recognition.onstart = () => {
+          setGravando(true);
+        };
+
+        recognition.start();
+        recognitionRef.current = recognition;
+        usouSpeech = true;
+      } catch (e) {
+        console.warn("SpeechRecognition falhou, usando MediaRecorder padrão", e);
+      }
     }
 
+    // 2. Se não tiver SpeechRecognition (ou falhar no Brave/Firefox), ativa MediaStream de microfone
     try {
-      const recognition = new SpeechRecognition();
-      recognition.lang = "pt-BR";
-      recognition.continuous = true;
-      recognition.interimResults = true;
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mediaRecorder = new MediaRecorder(stream);
+      audioChunksRef.current = [];
 
-      let transcricaoCompleta = "";
-
-      recognition.onstart = () => {
-        setGravando(true);
-        setTempoGravacao(0);
-        timerRef.current = setInterval(() => {
-          setTempoGravacao((t) => t + 1);
-        }, 1000);
+      mediaRecorder.ondataavailable = (event) => {
+        if (event.data.size > 0) audioChunksRef.current.push(event.data);
       };
 
-      recognition.onresult = (event: any) => {
-        let textoAtual = "";
-        for (let i = 0; i < event.results.length; i++) {
-          textoAtual += event.results[i][0].transcript + " ";
-        }
-        transcricaoCompleta = textoAtual;
-        setRelatoLivre(textoAtual);
-      };
+      mediaRecorder.start(250);
+      mediaRecorderRef.current = mediaRecorder;
+      setGravando(true);
+      setTempoGravacao(0);
 
-      recognition.onerror = () => {
-        pararGravacao(transcricaoCompleta);
-      };
-
-      recognition.onend = () => {
-        pararGravacao(transcricaoCompleta);
-      };
-
-      recognitionRef.current = recognition;
-      recognition.start();
-    } catch {
-      alert("Não foi possível acessar o microfone.");
+      timerRef.current = setInterval(() => {
+        setTempoGravacao((t) => t + 1);
+      }, 1000);
+    } catch (err) {
+      if (!usouSpeech) {
+        alert(
+          "Não foi possível acessar o microfone. Verifique as permissões de áudio no seu navegador ou digite suas notas na caixa abaixo."
+        );
+      }
     }
   }
 
-  function pararGravacao(textoFinal?: string) {
+  function pararGravacao() {
     if (timerRef.current) {
       clearInterval(timerRef.current);
       timerRef.current = null;
     }
     setGravando(false);
+
     if (recognitionRef.current) {
       try {
         recognitionRef.current.stop();
@@ -116,24 +132,30 @@ export function ProntuarioEvolucaoTab({
       recognitionRef.current = null;
     }
 
-    const texto = textoFinal || relatoLivre;
-    if (texto.trim().length > 5) {
-      processarComIA(texto);
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
+      mediaRecorderRef.current.stop();
+      mediaRecorderRef.current.stream.getTracks().forEach((track) => track.stop());
+      mediaRecorderRef.current = null;
     }
   }
 
-  async function processarComIA(textoParaProcessar: string) {
+  async function processarComIA(textoCustom?: string) {
+    const textoParaEnviar = (textoCustom ?? relatoLivre).trim();
+    if (!textoParaEnviar) {
+      alert("Por favor, fale no microfone ou digite as notas da sessão para a IA processar.");
+      return;
+    }
+
     setProcessandoIA(true);
-    setMostrandoForm(true);
 
     try {
       const res = await fetch("/api/ia/estruturar-evolucao", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ relato: textoParaProcessar }),
+        body: JSON.stringify({ relato: textoParaEnviar }),
       });
 
-      if (!res.ok) throw new Error("Erro na IA");
+      if (!res.ok) throw new Error("Erro na resposta da IA");
       const dados = await res.json();
 
       if (dados.demanda) setDemanda(dados.demanda);
@@ -141,8 +163,11 @@ export function ProntuarioEvolucaoTab({
       if (dados.evolucao) setEvolucao(dados.evolucao);
       if (dados.encaminhamentos) setEncaminhamentos(dados.encaminhamentos);
       if (dados.notas_confidenciais) setNotasConfidenciais(dados.notas_confidenciais);
+
+      setModalIAAberto(false);
+      setMostrandoForm(true);
     } catch {
-      alert("Não foi possível processar automaticamente com a IA. Você pode preencher manualmente.");
+      alert("Falha ao comunicar com a IA. Tente novamente ou preencha manualmente.");
     } finally {
       setProcessandoIA(false);
     }
@@ -218,30 +243,18 @@ export function ProntuarioEvolucaoTab({
         </div>
 
         <div className="flex items-center gap-2">
-          {gravando ? (
-            <button
-              type="button"
-              onClick={() => pararGravacao()}
-              className="flex items-center gap-2 rounded-xl bg-red-600 px-4 py-2 text-xs font-bold text-white shadow animate-pulse hover:bg-red-700 transition cursor-pointer"
-            >
-              <Square className="size-3.5 fill-white" />
-              <span>Parar ({formatarTempo(tempoGravacao)})</span>
-            </button>
-          ) : (
-            <button
-              type="button"
-              disabled={processandoIA}
-              onClick={iniciarGravacaoVoz}
-              className="flex items-center gap-2 rounded-xl bg-gradient-to-r from-accent to-accent-dark px-4 py-2 text-xs font-bold text-white shadow hover:opacity-95 transition cursor-pointer disabled:opacity-50"
-              title="Grave suas impressões da sessão por voz e a IA estrutura no padrão CFP"
-            >
-              <Mic className="size-4" />
-              <span>Ditar com IA</span>
-              <Sparkles className="size-3.5 text-gold" />
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => setModalIAAberto(true)}
+            className="flex items-center gap-2 rounded-xl bg-gradient-to-r from-accent to-accent-dark px-4 py-2 text-xs font-bold text-white shadow hover:opacity-95 transition cursor-pointer"
+            title="Ditar por voz ou colar notas brutas para a IA estruturar no padrão CFP"
+          >
+            <Mic className="size-4" />
+            <span>Ditar com IA</span>
+            <Sparkles className="size-3.5 text-gold" />
+          </button>
 
-          {!mostrandoForm && !gravando && (
+          {!mostrandoForm && (
             <button
               type="button"
               onClick={() => setMostrandoForm(true)}
@@ -254,34 +267,110 @@ export function ProntuarioEvolucaoTab({
         </div>
       </div>
 
-      {/* Caixa de Ditado / Transcrição em Andamento */}
-      {gravando && (
-        <div className="rounded-2xl border border-red-200 bg-red-50/40 dark:bg-red-950/20 p-4 space-y-2 animate-aparecer">
-          <div className="flex items-center justify-between text-xs font-semibold text-red-700 dark:text-red-400">
-            <span className="flex items-center gap-2">
-              <span className="size-2.5 rounded-full bg-red-600 animate-ping" />
-              Gravando relato pós-sessão... Fale livremente.
-            </span>
-            <span className="font-mono">{formatarTempo(tempoGravacao)}</span>
+      {/* MODAL INTELIGENTE DE IA */}
+      {modalIAAberto && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 animate-aparecer">
+          <div className="w-full max-w-lg rounded-3xl border border-border bg-card p-6 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between border-b border-border pb-3">
+              <div className="flex items-center gap-2">
+                <div className="grid size-8 place-items-center rounded-xl bg-accent/10 text-accent">
+                  <Sparkles className="size-4" />
+                </div>
+                <div>
+                  <h4 className="text-sm font-bold text-fg">Assistente de Prontuário CFP</h4>
+                  <p className="text-[11px] text-muted">Fale no microfone ou digite suas notas soltas</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  pararGravacao();
+                  setModalIAAberto(false);
+                }}
+                className="rounded-full p-1 text-muted hover:bg-accent-soft hover:text-fg"
+              >
+                <X className="size-4" />
+              </button>
+            </div>
+
+            {/* Gravação por Voz */}
+            <div className="rounded-2xl border border-border bg-background/50 p-4 text-center space-y-3">
+              {gravando ? (
+                <div className="space-y-3">
+                  <div className="flex items-center justify-center gap-2 text-xs font-bold text-red-600 animate-pulse">
+                    <span className="size-3 rounded-full bg-red-600 animate-ping" />
+                    Gravando seu relato ({formatarTempo(tempoGravacao)})
+                  </div>
+                  <button
+                    type="button"
+                    onClick={pararGravacao}
+                    className="mx-auto flex items-center gap-2 rounded-full bg-red-600 px-5 py-2 text-xs font-bold text-white shadow hover:bg-red-700 transition cursor-pointer"
+                  >
+                    <Square className="size-3.5 fill-white" />
+                    Parar Gravação
+                  </button>
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  <button
+                    type="button"
+                    onClick={iniciarGravacao}
+                    className="mx-auto flex items-center gap-2 rounded-full bg-accent px-5 py-2.5 text-xs font-bold text-white shadow hover:opacity-90 transition cursor-pointer"
+                  >
+                    <Mic className="size-4" />
+                    Iniciar Gravação por Voz
+                  </button>
+                  <p className="text-[11px] text-muted">
+                    Fale livremente o que aconteceu na sessão (ex: queixa do paciente, técnica usada...)
+                  </p>
+                </div>
+              )}
+            </div>
+
+            {/* Área de Texto / Transcrição */}
+            <div>
+              <label className="block text-xs font-semibold text-fg mb-1">
+                Relato da Sessão (Fala transcrita ou digitada):
+              </label>
+              <textarea
+                rows={4}
+                value={relatoLivre}
+                onChange={(e) => setRelatoLivre(e.target.value)}
+                placeholder="Exemplo: Atendimento da Mariana. Ela relatou muita ansiedade no trabalho e pensamentos catastróficos. Fizemos reestruturação cognitiva e respiração guiada. Ela se acalmou e combinamos diário de pensamentos para a próxima semana..."
+                className="w-full rounded-xl border border-border bg-background p-3 text-xs text-fg focus:outline-none focus:ring-1 focus:ring-accent"
+              />
+            </div>
+
+            {/* Ações */}
+            <div className="flex items-center justify-between pt-2">
+              <span className="text-[11px] text-muted flex items-center gap-1">
+                <Volume2 className="size-3.5 text-accent" />
+                Estruturação automática nos 4 pilares do CFP
+              </span>
+              <button
+                type="button"
+                disabled={processandoIA || !relatoLivre.trim()}
+                onClick={() => processarComIA()}
+                className="flex items-center gap-2 rounded-xl bg-accent px-5 py-2.5 text-xs font-bold text-white shadow hover:opacity-90 transition cursor-pointer disabled:opacity-50"
+              >
+                {processandoIA ? (
+                  <>
+                    <Loader2 className="size-3.5 animate-spin" />
+                    Processando com IA...
+                  </>
+                ) : (
+                  <>
+                    <Sparkles className="size-3.5 text-gold" />
+                    Estruturar Prontuário
+                  </>
+                )}
+              </button>
+            </div>
           </div>
-          <p className="text-xs text-fg/80 italic min-h-[30px]">
-            {relatoLivre || "Aguardando sua voz..."}
-          </p>
         </div>
       )}
 
-      {/* Processamento da IA */}
-      {processandoIA && (
-        <div className="rounded-2xl border border-accent/30 bg-accent-soft/40 p-6 text-center space-y-2 animate-aparecer">
-          <Loader2 className="size-6 text-accent animate-spin mx-auto" />
-          <h4 className="text-xs font-bold text-fg">Estruturando prontuário com IA...</h4>
-          <p className="text-[11px] text-muted">
-            Formatando queixa, intervenções e evolução clínica no padrão técnico do CFP.
-          </p>
-        </div>
-      )}
-
-      {mostrandoForm && !processandoIA && (
+      {mostrandoForm && (
         <form onSubmit={handleSalvar} className="rounded-2xl border border-border bg-card p-5 space-y-4 shadow-sm animate-aparecer">
           <div className="flex items-center justify-between border-b border-border pb-3">
             <h4 className="text-sm font-bold text-fg flex items-center gap-2">
@@ -292,7 +381,7 @@ export function ProntuarioEvolucaoTab({
             <button
               type="button"
               onClick={() => setMostrandoForm(false)}
-              className="text-xs text-muted hover:text-fg"
+              className="text-xs text-muted hover:text-fg cursor-pointer"
             >
               Cancelar
             </button>
@@ -307,7 +396,7 @@ export function ProntuarioEvolucaoTab({
                 rows={2}
                 value={demanda}
                 onChange={(e) => setDemanda(e.target.value)}
-                placeholder="Ex: Paciente relata aumento de sintomas ansiosos e insônia após cobrança no trabalho..."
+                placeholder="Ex: Paciente relata aumento de sintomas ansiosos e insônia..."
                 className="w-full rounded-xl border border-border bg-background p-3 text-xs text-fg focus:outline-none focus:ring-1 focus:ring-accent"
                 required
               />
@@ -321,7 +410,7 @@ export function ProntuarioEvolucaoTab({
                 rows={2}
                 value={intervencao}
                 onChange={(e) => setIntervencao(e.target.value)}
-                placeholder="Ex: Reestruturação cognitiva de pensamentos catastróficos, técnica de respiração diafragmática..."
+                placeholder="Ex: Reestruturação cognitiva de pensamentos disfuncionais..."
                 className="w-full rounded-xl border border-border bg-background p-3 text-xs text-fg focus:outline-none focus:ring-1 focus:ring-accent"
                 required
               />
@@ -335,7 +424,7 @@ export function ProntuarioEvolucaoTab({
                 rows={2}
                 value={evolucao}
                 onChange={(e) => setEvolucao(e.target.value)}
-                placeholder="Ex: Paciente demonstrou boa adesão, compreendeu a correlação entre pensamento e sintoma físico..."
+                placeholder="Ex: Paciente demonstrou compreensão da técnica..."
                 className="w-full rounded-xl border border-border bg-background p-3 text-xs text-fg focus:outline-none focus:ring-1 focus:ring-accent"
                 required
               />
@@ -349,7 +438,7 @@ export function ProntuarioEvolucaoTab({
                 type="text"
                 value={encaminhamentos}
                 onChange={(e) => setEncaminhamentos(e.target.value)}
-                placeholder="Ex: Registro diário de pensamentos; retorno médico psiquiátrico agendado."
+                placeholder="Ex: Registro diário de pensamentos; retorno regular agendado."
                 className="w-full rounded-xl border border-border bg-background px-3 py-2 text-xs text-fg focus:outline-none focus:ring-1 focus:ring-accent"
               />
             </div>
@@ -363,7 +452,7 @@ export function ProntuarioEvolucaoTab({
                 rows={2}
                 value={notasConfidenciais}
                 onChange={(e) => setNotasConfidenciais(e.target.value)}
-                placeholder="Hipóteses diagnósticas íntimas, contratransferência ou notas reservadas..."
+                placeholder="Hipóteses diagnósticas íntimas, contratransferência..."
                 className="w-full rounded-xl border border-border bg-background/50 p-3 text-xs text-muted focus:outline-none focus:ring-1 focus:ring-gold"
               />
             </div>
@@ -373,14 +462,14 @@ export function ProntuarioEvolucaoTab({
             <button
               type="button"
               onClick={() => setMostrandoForm(false)}
-              className="px-4 py-2 text-xs font-semibold text-muted hover:text-fg"
+              className="px-4 py-2 text-xs font-semibold text-muted hover:text-fg cursor-pointer"
             >
               Descartar
             </button>
             <button
               type="submit"
               disabled={salvando}
-              className="flex items-center gap-2 rounded-xl bg-accent px-5 py-2 text-xs font-bold text-white shadow-sm hover:opacity-90 disabled:opacity-50"
+              className="flex items-center gap-2 rounded-xl bg-accent px-5 py-2 text-xs font-bold text-white shadow-sm hover:opacity-90 disabled:opacity-50 cursor-pointer"
             >
               {salvando ? "Salvando..." : "Salvar no Prontuário"}
             </button>
