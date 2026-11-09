@@ -6,6 +6,9 @@ import pytest_asyncio
 
 from scripts.migrar import migrar
 
+# Settings exige DATABASE_URL ao importar app.*; os testes trocam por urls["app"] depois.
+os.environ.setdefault("DATABASE_URL", "postgresql://app_user:x@127.0.0.1:55432/postgres")
+
 ADMIN = os.environ.get("TESTE_ADMIN_URL", "postgresql://postgres:postgres@127.0.0.1:55432/postgres")
 SENHA_APP = "senha_app_teste"
 
@@ -36,4 +39,12 @@ async def dono(urls):
 async def app_conn(urls):
     c = await asyncpg.connect(urls["app"])
     yield c
+    await c.close()
+
+
+@pytest_asyncio.fixture(autouse=True)
+async def limpar(urls):
+    yield
+    c = await asyncpg.connect(urls["dono"])
+    await c.execute("TRUNCATE profissionais, convites RESTART IDENTITY CASCADE")
     await c.close()
