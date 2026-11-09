@@ -286,8 +286,8 @@ export function RecibosTab({
                 type="text"
                 value={pacienteCpf}
                 onChange={(e) => setPacienteCpf(formatarCpf(e.target.value))}
+                onBlur={() => setPacienteCpf((prev) => formatarCpf(prev))}
                 placeholder="000.000.000-00"
-                maxLength={14}
                 className="w-full rounded-xl border border-border bg-background px-3 py-2 text-xs text-fg font-mono focus:outline-none focus:ring-1 focus:ring-accent"
               />
               <span className="text-[10px] text-muted">Salvo automaticamente no cadastro do paciente.</span>
@@ -302,6 +302,7 @@ export function RecibosTab({
                   type="text"
                   value={novaDataManual}
                   onChange={(e) => setNovaDataManual(formatarData(e.target.value))}
+                  onBlur={() => setNovaDataManual((prev) => formatarData(prev))}
                   onKeyDown={(e) => {
                     if (e.key === "Enter") {
                       e.preventDefault();
@@ -309,7 +310,6 @@ export function RecibosTab({
                     }
                   }}
                   placeholder="DD/MM/AAAA"
-                  maxLength={10}
                   className="w-full rounded-xl border border-border bg-background px-3 py-1.5 text-xs text-fg font-mono focus:outline-none focus:ring-1 focus:ring-accent"
                 />
                 <button

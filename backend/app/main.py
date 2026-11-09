@@ -756,7 +756,7 @@ async def obter_paciente(paciente_id: int, profissional_id: int = Depends(auth.g
     async with db.pool.acquire() as conn:
         row = await conn.fetchrow(
             """
-            SELECT p.id, p.nome, p.telefone, p.email, p.data_nascimento, p.tipo_atendimento, p.tipo_procedimento,
+            SELECT p.id, p.nome, p.telefone, p.email, p.cpf, p.data_nascimento, p.tipo_atendimento, p.tipo_procedimento,
                    p.status, p.criado_em, p.consentimento_lgpd, p.consentimento_lgpd_data, p.tags, p.anotacoes,
                    prox.data_hora AS proxima_sessao
             FROM pacientes p
