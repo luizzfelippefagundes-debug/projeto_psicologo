@@ -494,6 +494,264 @@ async def obter_resumo_financeiro(
     }
 
 
+class CriarPacoteBody(BaseModel):
+    nome: str
+    quantidade_total: int
+    valor_total: float
+    forma_pagamento: str = "Pix"
+    status_pagamento: str = "pago"
+    data_contratacao: date | None = None
+    data_validade: date | None = None
+    observacoes: str | None = None
+
+
+class AtualizarPacoteBody(BaseModel):
+    nome: str | None = None
+    status: str | None = None
+    status_pagamento: str | None = None
+    quantidade_total: int | None = None
+    quantidade_utilizada: int | None = None
+    valor_total: float | None = None
+    observacoes: str | None = None
+
+
+@app.get("/pacientes/{paciente_id}/pacotes")
+async def listar_pacotes_paciente(
+    paciente_id: int, profissional_id: int = Depends(auth.get_current_profissional_id)
+):
+    async with db.pool.acquire() as conn:
+        rows = await conn.fetch(
+            """
+            SELECT id, nome, quantidade_total, quantidade_utilizada, valor_total,
+                   status, status_pagamento, forma_pagamento, data_contratacao, data_validade,
+                   observacoes, criado_em, atualizado_em
+            FROM pacotes_sessoes
+            WHERE paciente_id = $1 AND profissional_id = $2
+            ORDER BY CASE WHEN status = 'ativo' THEN 0 ELSE 1 END, data_contratacao DESC, id DESC
+            """,
+            paciente_id,
+            profissional_id,
+        )
+    return [dict(r) for r in rows]
+
+
+@app.post("/pacientes/{paciente_id}/pacotes", status_code=status.HTTP_201_CREATED)
+async def criar_pacote_paciente(
+    paciente_id: int,
+    body: CriarPacoteBody,
+    profissional_id: int = Depends(auth.get_current_profissional_id),
+):
+    if body.quantidade_total <= 0:
+        raise HTTPException(status_code=400, detail="A quantidade total de sessões deve ser maior que zero")
+
+    data_contratacao = body.data_contratacao or date.today()
+
+    async with db.pool.acquire() as conn:
+        paciente = await conn.fetchval(
+            "SELECT id FROM pacientes WHERE id = $1 AND profissional_id = $2",
+            paciente_id,
+            profissional_id,
+        )
+        if paciente is None:
+            raise HTTPException(status_code=404, detail="Paciente não encontrado")
+
+        novo_id = await conn.fetchval(
+            """
+            INSERT INTO pacotes_sessoes (
+                profissional_id, paciente_id, nome, quantidade_total, valor_total,
+                status, status_pagamento, forma_pagamento, data_contratacao, data_validade, observacoes
+            ) VALUES ($1, $2, $3, $4, $5, 'ativo', $6, $7, $8, $9, $10)
+            RETURNING id
+            """,
+            profissional_id,
+            paciente_id,
+            body.nome,
+            body.quantidade_total,
+            body.valor_total,
+            body.status_pagamento,
+            body.forma_pagamento,
+            data_contratacao,
+            body.data_validade,
+            body.observacoes,
+        )
+    return {"id": novo_id}
+
+
+@app.get("/pacotes/{pacote_id}")
+async def obter_detalhes_pacote(
+    pacote_id: int, profissional_id: int = Depends(auth.get_current_profissional_id)
+):
+    async with db.pool.acquire() as conn:
+        pacote = await conn.fetchrow(
+            """
+            SELECT p.id, p.nome, p.quantidade_total, p.quantidade_utilizada, p.valor_total,
+                   p.status, p.status_pagamento, p.forma_pagamento, p.data_contratacao, p.data_validade,
+                   p.observacoes, p.criado_em, pac.id AS paciente_id, pac.nome AS paciente_nome
+            FROM pacotes_sessoes p
+            JOIN pacientes pac ON pac.id = p.paciente_id
+            WHERE p.id = $1 AND p.profissional_id = $2
+            """,
+            pacote_id,
+            profissional_id,
+        )
+        if pacote is None:
+            raise HTTPException(status_code=404, detail="Pacote não encontrado")
+
+        sessoes = await conn.fetch(
+            """
+            SELECT id, data_hora, modalidade, status, status_pagamento, valor_cobrado
+            FROM sessoes
+            WHERE pacote_id = $1 AND profissional_id = $2
+            ORDER BY data_hora ASC
+            """,
+            pacote_id,
+            profissional_id,
+        )
+
+    res = dict(pacote)
+    res["sessoes"] = [dict(s) for s in sessoes]
+    return res
+
+
+@app.patch("/pacotes/{pacote_id}")
+async def atualizar_pacote(
+    pacote_id: int,
+    body: AtualizarPacoteBody,
+    profissional_id: int = Depends(auth.get_current_profissional_id),
+):
+    async with db.pool.acquire() as conn:
+        pacote = await conn.fetchrow(
+            "SELECT id FROM pacotes_sessoes WHERE id = $1 AND profissional_id = $2",
+            pacote_id,
+            profissional_id,
+        )
+        if pacote is None:
+            raise HTTPException(status_code=404, detail="Pacote não encontrado")
+
+        await conn.execute(
+            """
+            UPDATE pacotes_sessoes
+            SET nome = COALESCE($1, nome),
+                status = COALESCE($2, status),
+                status_pagamento = COALESCE($3, status_pagamento),
+                quantidade_total = COALESCE($4, quantidade_total),
+                quantidade_utilizada = COALESCE($5, quantidade_utilizada),
+                valor_total = COALESCE($6, valor_total),
+                observacoes = COALESCE($7, observacoes),
+                atualizado_em = now()
+            WHERE id = $8 AND profissional_id = $9
+            """,
+            body.nome,
+            body.status,
+            body.status_pagamento,
+            body.quantidade_total,
+            body.quantidade_utilizada,
+            body.valor_total,
+            body.observacoes,
+            pacote_id,
+            profissional_id,
+        )
+    return {"ok": True}
+
+
+class VincularPacoteBody(BaseModel):
+    pacote_id: int
+
+
+@app.post("/sessoes/{sessao_id}/vincular-pacote")
+async def vincular_sessao_pacote(
+    sessao_id: int,
+    body: VincularPacoteBody,
+    profissional_id: int = Depends(auth.get_current_profissional_id),
+):
+    async with db.pool.acquire() as conn:
+        sessao = await conn.fetchrow(
+            "SELECT id, paciente_id, pacote_id FROM sessoes WHERE id = $1 AND profissional_id = $2",
+            sessao_id,
+            profissional_id,
+        )
+        if not sessao:
+            raise HTTPException(status_code=404, detail="Sessão não encontrada")
+
+        pacote = await conn.fetchrow(
+            "SELECT id, paciente_id, quantidade_total, quantidade_utilizada, status FROM pacotes_sessoes WHERE id = $1 AND profissional_id = $2",
+            body.pacote_id,
+            profissional_id,
+        )
+        if not pacote:
+            raise HTTPException(status_code=404, detail="Pacote não encontrado")
+
+        if pacote["paciente_id"] != sessao["paciente_id"]:
+            raise HTTPException(status_code=400, detail="O pacote pertence a outro paciente")
+
+        # Se já estava em outro pacote, decrementa do antigo
+        if sessao["pacote_id"] and sessao["pacote_id"] != body.pacote_id:
+            await conn.execute(
+                "UPDATE pacotes_sessoes SET quantidade_utilizada = GREATEST(0, quantidade_utilizada - 1) WHERE id = $1",
+                sessao["pacote_id"],
+            )
+
+        # Se não estava vinculado a este mesmo pacote, incrementa
+        if sessao["pacote_id"] != body.pacote_id:
+            nova_qtd = pacote["quantidade_utilizada"] + 1
+            novo_status = "concluido" if nova_qtd >= pacote["quantidade_total"] else pacote["status"]
+            await conn.execute(
+                "UPDATE pacotes_sessoes SET quantidade_utilizada = $1, status = $2, atualizado_em = now() WHERE id = $3",
+                nova_qtd,
+                novo_status,
+                body.pacote_id,
+            )
+
+        # Marca a sessão como coberta pelo pacote
+        await conn.execute(
+            """
+            UPDATE sessoes
+            SET pacote_id = $1,
+                valor_cobrado = 0.00,
+                status_pagamento = 'pago',
+                forma_pagamento = 'pacote'
+            WHERE id = $2 AND profissional_id = $3
+            """,
+            body.pacote_id,
+            sessao_id,
+            profissional_id,
+        )
+    return {"ok": True}
+
+
+@app.post("/sessoes/{sessao_id}/desvincular-pacote")
+async def desvincular_sessao_pacote(
+    sessao_id: int,
+    profissional_id: int = Depends(auth.get_current_profissional_id),
+):
+    async with db.pool.acquire() as conn:
+        sessao = await conn.fetchrow(
+            "SELECT id, pacote_id FROM sessoes WHERE id = $1 AND profissional_id = $2",
+            sessao_id,
+            profissional_id,
+        )
+        if not sessao or not sessao["pacote_id"]:
+            return {"ok": True}
+
+        pacote_id = sessao["pacote_id"]
+        await conn.execute(
+            "UPDATE pacotes_sessoes SET quantidade_utilizada = GREATEST(0, quantidade_utilizada - 1), status = 'ativo', atualizado_em = now() WHERE id = $1",
+            pacote_id,
+        )
+        await conn.execute(
+            """
+            UPDATE sessoes
+            SET pacote_id = NULL,
+                status_pagamento = 'pendente',
+                forma_pagamento = 'pix'
+            WHERE id = $1 AND profissional_id = $2
+            """,
+            sessao_id,
+            profissional_id,
+        )
+    return {"ok": True}
+
+
 class AtualizarPagamentoSessaoBody(BaseModel):
     status_pagamento: str
     forma_pagamento: str | None = "pix"

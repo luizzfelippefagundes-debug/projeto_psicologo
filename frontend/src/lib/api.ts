@@ -274,3 +274,36 @@ export function getResumoFinanceiro() {
   return apiFetch<ResumoFinanceiro>("/financeiro/resumo");
 }
 
+export type PacoteSessao = {
+  id: number;
+  nome: string;
+  quantidade_total: number;
+  quantidade_utilizada: number;
+  valor_total: number;
+  status: "ativo" | "concluido" | "cancelado";
+  status_pagamento: "pago" | "pendente";
+  forma_pagamento: string;
+  data_contratacao: string;
+  data_validade?: string | null;
+  observacoes?: string | null;
+  criado_em: string;
+  paciente_id?: number;
+  paciente_nome?: string;
+  sessoes?: Array<{
+    id: number;
+    data_hora: string;
+    modalidade: string;
+    status: string;
+    status_pagamento: string;
+  }>;
+};
+
+export function getPacotesPaciente(pacienteId: number) {
+  return apiFetch<PacoteSessao[]>(`/pacientes/${pacienteId}/pacotes`);
+}
+
+export function getDetalhePacote(pacoteId: number) {
+  return apiFetch<PacoteSessao>(`/pacotes/${pacoteId}`);
+}
+
+

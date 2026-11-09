@@ -22,7 +22,8 @@ import { LaudosTab } from "@/components/LaudosTab";
 import { ProntuarioEvolucaoTab } from "@/components/ProntuarioEvolucaoTab";
 import { DocumentosTab } from "@/components/DocumentosTab";
 import { RecibosTab } from "@/components/RecibosTab";
-import type { EvolucaoProntuario, DocumentoPsicologico, Recibo, Profissional } from "@/lib/api";
+import { PacotesTab } from "@/components/PacotesTab";
+import type { EvolucaoProntuario, DocumentoPsicologico, Recibo, Profissional, PacoteSessao } from "@/lib/api";
 import {
   formatDataHoraBrasilia,
   labelProcedimento,
@@ -34,7 +35,7 @@ import {
 const API_URL = "/api";
 const ANOTACOES_MAX = 3000;
 
-const ABAS = ["Visão geral", "Prontuário CFP", "Documentos & Atestados", "Recibos & Reembolso", "Histórico de sessões", "Plaud", "Anamnese", "Laudos", "Anotações"] as const;
+const ABAS = ["Visão geral", "Prontuário CFP", "Pacotes de Sessões", "Recibos & Reembolso", "Documentos & Atestados", "Histórico de sessões", "Plaud", "Anamnese", "Laudos", "Anotações"] as const;
 type Aba = (typeof ABAS)[number];
 
 const STATUS_SESSAO_LABEL: Record<string, string> = {
@@ -54,6 +55,7 @@ export function PacienteDetalhe({
   evolucoes,
   documentos,
   recibos = [],
+  pacotes = [],
   profissional,
 }: {
   paciente: Paciente;
@@ -64,6 +66,7 @@ export function PacienteDetalhe({
   evolucoes: EvolucaoProntuario[];
   documentos: DocumentoPsicologico[];
   recibos?: Recibo[];
+  pacotes?: PacoteSessao[];
   profissional?: Profissional | null;
 }) {
   const [aba, setAba] = useState<Aba>("Visão geral");
@@ -290,6 +293,10 @@ export function PacienteDetalhe({
 
       {aba === "Prontuário CFP" && (
         <ProntuarioEvolucaoTab pacienteId={paciente.id} evolucoesIniciais={evolucoes ?? []} />
+      )}
+
+      {aba === "Pacotes de Sessões" && (
+        <PacotesTab paciente={paciente} pacotesIniciais={pacotes ?? []} sessoesDisponiveis={sessoes} />
       )}
 
       {aba === "Documentos & Atestados" && (
