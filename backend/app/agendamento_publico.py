@@ -14,12 +14,13 @@ router = APIRouter(prefix="/publico", tags=["agendamento-publico"])
 
 
 async def _buscar_profissional_por_slug(conn, slug: str):
-    profissional = await conn.fetchrow(
-        "SELECT id, nome FROM profissionais WHERE slug = $1", slug
-    )
-    if profissional is None:
+    profissional_id = await conn.fetchval("SELECT fn_profissional_id_por_slug($1)", slug)
+    if profissional_id is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Link inválido")
-    return profissional
+    # a conexão já foi entregue sem contexto: define aqui, para esta conexão e as demais da requisição
+    db.profissional_atual.set(profissional_id)
+    await conn.execute("SELECT set_config('app.profissional_id', $1, false)", str(profissional_id))
+    return await conn.fetchrow("SELECT id, nome FROM profissionais WHERE id = $1", profissional_id)
 
 
 @router.get("/profissional/{slug}")

@@ -1,30 +1,3 @@
-import pytest_asyncio
-from fastapi import Header, HTTPException
-from httpx import ASGITransport, AsyncClient
-
-from app import clerk_auth, db
-from app.main import app
-
-
-@pytest_asyncio.fixture
-async def cliente(urls, monkeypatch):
-    from app.config import settings
-    monkeypatch.setattr(settings, "database_url", urls["app"])
-    monkeypatch.setattr(settings, "bot_habilitado", False)
-
-    async def clerk_fake(x_teste_clerk: str | None = Header(default=None)) -> str:
-        if not x_teste_clerk:
-            raise HTTPException(401, "Não autenticado")
-        return x_teste_clerk
-
-    app.dependency_overrides[clerk_auth.get_current_clerk_user_id] = clerk_fake
-    await db.connect()
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://t") as c:
-        yield c
-    await db.disconnect()
-    app.dependency_overrides.clear()
-
-
 async def test_sem_token_401(cliente):
     assert (await cliente.get("/auth/me")).status_code == 401
 

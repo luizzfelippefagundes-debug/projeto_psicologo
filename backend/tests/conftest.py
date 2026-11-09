@@ -3,6 +3,8 @@ import uuid
 
 import asyncpg
 import pytest_asyncio
+from fastapi import Header, HTTPException
+from httpx import ASGITransport, AsyncClient
 
 from scripts.migrar import migrar
 
@@ -48,3 +50,24 @@ async def limpar(urls):
     c = await asyncpg.connect(urls["dono"])
     await c.execute("TRUNCATE profissionais, convites RESTART IDENTITY CASCADE")
     await c.close()
+
+
+@pytest_asyncio.fixture
+async def cliente(urls, monkeypatch):
+    from app import clerk_auth, db
+    from app.config import settings
+    from app.main import app
+    monkeypatch.setattr(settings, "database_url", urls["app"])
+    monkeypatch.setattr(settings, "bot_habilitado", False)
+
+    async def clerk_fake(x_teste_clerk: str | None = Header(default=None)) -> str:
+        if not x_teste_clerk:
+            raise HTTPException(401, "Não autenticado")
+        return x_teste_clerk
+
+    app.dependency_overrides[clerk_auth.get_current_clerk_user_id] = clerk_fake
+    await db.connect()
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://t") as c:
+        yield c
+    await db.disconnect()
+    app.dependency_overrides.clear()

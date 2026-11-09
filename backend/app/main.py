@@ -28,17 +28,18 @@ BRASILIA = ZoneInfo("America/Sao_Paulo")
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     await db.connect()
-    tarefa_lembretes = asyncio.create_task(lembretes.loop_lembretes())
-    tarefa_holds = asyncio.create_task(reservas.loop_expiracao_holds())
-    tarefa_google_sync = asyncio.create_task(google_calendar.loop_sincronizacao())
-    tarefa_icloud_sync = asyncio.create_task(icloud_calendar.loop_sincronizacao())
-    tarefa_reengajamento = asyncio.create_task(reengajamento.loop_reengajamento())
+    tarefas = []
+    if settings.bot_habilitado:
+        tarefas = [
+            asyncio.create_task(lembretes.loop_lembretes()),
+            asyncio.create_task(reservas.loop_expiracao_holds()),
+            asyncio.create_task(google_calendar.loop_sincronizacao()),
+            asyncio.create_task(icloud_calendar.loop_sincronizacao()),
+            asyncio.create_task(reengajamento.loop_reengajamento()),
+        ]
     yield
-    tarefa_lembretes.cancel()
-    tarefa_holds.cancel()
-    tarefa_google_sync.cancel()
-    tarefa_icloud_sync.cancel()
-    tarefa_reengajamento.cancel()
+    for t in tarefas:
+        t.cancel()
     await db.disconnect()
 
 
@@ -1284,6 +1285,11 @@ class AnamneseRespostaBody(BaseModel):
 @app.get("/anamnese/{token}")
 async def obter_anamnese_publica(token: str):
     async with db.pool.acquire() as conn:
+        pid = await conn.fetchval("SELECT fn_profissional_id_por_token_anamnese($1)", token)
+        if pid is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Link inválido")
+        db.profissional_atual.set(pid)
+        await conn.execute("SELECT set_config('app.profissional_id', $1, false)", str(pid))
         linha = await conn.fetchrow(
             """
             SELECT ar.tipo_formulario, ar.respondido_em, p.nome AS paciente_nome
@@ -1305,6 +1311,11 @@ async def obter_anamnese_publica(token: str):
 @app.post("/anamnese/{token}")
 async def responder_anamnese_publica(token: str, body: AnamneseRespostaBody):
     async with db.pool.acquire() as conn:
+        pid = await conn.fetchval("SELECT fn_profissional_id_por_token_anamnese($1)", token)
+        if pid is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Link inválido")
+        db.profissional_atual.set(pid)
+        await conn.execute("SELECT set_config('app.profissional_id', $1, false)", str(pid))
         atual = await conn.fetchrow(
             "SELECT respondido_em FROM anamnese_respostas WHERE token = $1", token
         )
@@ -1325,11 +1336,10 @@ async def responder_anamnese_publica(token: str, body: AnamneseRespostaBody):
 @app.post("/plaud/webhook/{token}")
 async def receber_webhook_plaud(token: str, request: Request):
     async with db.pool.acquire() as conn:
-        profissional_id = await conn.fetchval(
-            "SELECT id FROM profissionais WHERE plaud_webhook_token = $1", token
-        )
-    if profissional_id is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Token inválido")
+        profissional_id = await conn.fetchval("SELECT fn_profissional_id_por_plaud_token($1)", token)
+        if profissional_id is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Token inválido")
+        db.profissional_atual.set(profissional_id)
 
     payload = await request.json()
     gravacao_id = await plaud.processar_webhook(profissional_id, payload)
@@ -1505,6 +1515,8 @@ def _extrair_mensagem_whatsapp(
 
 @app.post("/webhook/whatsapp")
 async def webhook_whatsapp(request: Request):
+    if not settings.bot_habilitado:
+        raise HTTPException(status_code=404, detail="Não encontrado")
     payload = await request.json()
 
     if payload.get("event") not in ("messages.upsert", "MESSAGES_UPSERT"):
