@@ -2,7 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { PacienteDetalhe } from "@/components/PacienteDetalhe";
-import { getAnamnesePaciente, getGravacoesPlaudPaciente, getLaudosPaciente, getPaciente, getSessoesPaciente, getEvolucoesPaciente, getDocumentosPaciente, getRecibosPaciente } from "@/lib/api";
+import { getAnamnesePaciente, getGravacoesPlaudPaciente, getLaudosPaciente, getPaciente, getSessoesPaciente, getEvolucoesPaciente, getDocumentosPaciente, getRecibosPaciente, getMe } from "@/lib/api";
 
 export default async function PacienteDetalhePage({
   params,
@@ -20,8 +20,9 @@ export default async function PacienteDetalhePage({
   let evolucoes = [];
   let documentos = [];
   let recibos = [];
+  let profissional = null;
   try {
-    [paciente, sessoes, anamnese, gravacoesPlaud, evolucoes, documentos, recibos] = await Promise.all([
+    [paciente, sessoes, anamnese, gravacoesPlaud, evolucoes, documentos, recibos, profissional] = await Promise.all([
       getPaciente(pacienteId),
       getSessoesPaciente(pacienteId),
       getAnamnesePaciente(pacienteId),
@@ -29,6 +30,7 @@ export default async function PacienteDetalhePage({
       getEvolucoesPaciente(pacienteId).catch(() => []),
       getDocumentosPaciente(pacienteId).catch(() => []),
       getRecibosPaciente(pacienteId).catch(() => []),
+      getMe().catch(() => null),
     ]);
   } catch {
     notFound();
@@ -53,6 +55,7 @@ export default async function PacienteDetalhePage({
         evolucoes={evolucoes}
         documentos={documentos}
         recibos={recibos}
+        profissional={profissional}
       />
     </div>
   );

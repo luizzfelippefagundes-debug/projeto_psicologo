@@ -22,7 +22,7 @@ import { LaudosTab } from "@/components/LaudosTab";
 import { ProntuarioEvolucaoTab } from "@/components/ProntuarioEvolucaoTab";
 import { DocumentosTab } from "@/components/DocumentosTab";
 import { RecibosTab } from "@/components/RecibosTab";
-import type { EvolucaoProntuario, DocumentoPsicologico, Recibo } from "@/lib/api";
+import type { EvolucaoProntuario, DocumentoPsicologico, Recibo, Profissional } from "@/lib/api";
 import {
   formatDataHoraBrasilia,
   labelProcedimento,
@@ -54,6 +54,7 @@ export function PacienteDetalhe({
   evolucoes,
   documentos,
   recibos = [],
+  profissional,
 }: {
   paciente: Paciente;
   sessoes: SessaoHistorico[];
@@ -63,6 +64,7 @@ export function PacienteDetalhe({
   evolucoes: EvolucaoProntuario[];
   documentos: DocumentoPsicologico[];
   recibos?: Recibo[];
+  profissional?: Profissional | null;
 }) {
   const [aba, setAba] = useState<Aba>("Visão geral");
   const [anotacoes, setAnotacoes] = useState(paciente.anotacoes ?? "");
@@ -295,7 +297,7 @@ export function PacienteDetalhe({
       )}
 
       {aba === "Recibos & Reembolso" && (
-        <RecibosTab paciente={paciente} sessoes={sessoes} recibosIniciais={recibos ?? []} />
+        <RecibosTab paciente={paciente} sessoes={sessoes} recibosIniciais={recibos ?? []} profissional={profissional} />
       )}
 
       {aba === "Histórico de sessões" && (

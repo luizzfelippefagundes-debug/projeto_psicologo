@@ -71,6 +71,10 @@ export type Profissional = {
   plaud_webhook_token: string;
   nome_secretaria: string | null;
   valor_consulta: number | null;
+  crp?: string | null;
+  cpf_cnpj?: string | null;
+  endereco_consultorio?: string | null;
+  especialidade?: string | null;
 };
 
 export function getMe() {

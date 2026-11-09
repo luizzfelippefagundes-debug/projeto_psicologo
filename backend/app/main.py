@@ -437,7 +437,8 @@ async def onboarding(body: OnboardingBody, clerk_user_id: str = Depends(clerk_au
 async def me(profissional_id: int = Depends(auth.get_current_profissional_id)):
     async with db.pool.acquire() as conn:
         row = await conn.fetchrow(
-            "SELECT id, nome, email, slug, plaud_webhook_token, valor_consulta, nome_secretaria "
+            "SELECT id, nome, email, slug, plaud_webhook_token, valor_consulta, nome_secretaria, "
+            "crp, cpf_cnpj, endereco_consultorio, especialidade "
             "FROM profissionais WHERE id = $1",
             profissional_id,
         )
