@@ -2,7 +2,6 @@
 -- PostgreSQL database dump
 --
 
-\restrict Wwd4aah2uDHQd06TTb3DZJQNFnqDJMTfRSJQVFCzDaqwIgIPnFRJsYCEwUdzpJ9
 
 -- Dumped from database version 16.15 (Debian 16.15-1.pgdg13+2)
 -- Dumped by pg_dump version 16.15 (Debian 16.15-1.pgdg13+2)
@@ -12,7 +11,7 @@ SET lock_timeout = 0;
 SET idle_in_transaction_session_timeout = 0;
 SET client_encoding = 'UTF8';
 SET standard_conforming_strings = on;
-SELECT pg_catalog.set_config('search_path', '', false);
+SELECT pg_catalog.set_config('search_path', 'public', false);
 SET check_function_bodies = false;
 SET xmloption = content;
 SET client_min_messages = warning;
@@ -1092,5 +1091,4 @@ ALTER TABLE ONLY public.sessoes
 -- PostgreSQL database dump complete
 --
 
-\unrestrict Wwd4aah2uDHQd06TTb3DZJQNFnqDJMTfRSJQVFCzDaqwIgIPnFRJsYCEwUdzpJ9
 
