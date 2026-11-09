@@ -107,6 +107,23 @@ export type Bloqueio = {
   provavel_paciente_nome: string | null;
 };
 
+export function formatDataBrasilia(isoDate: string) {
+  if (!isoDate) return "";
+  if (isoDate.includes("T")) {
+    return new Intl.DateTimeFormat("pt-BR", {
+      day: "2-digit",
+      month: "2-digit",
+      year: "numeric",
+      timeZone: "America/Sao_Paulo",
+    }).format(new Date(isoDate));
+  }
+  const partes = isoDate.split("-");
+  if (partes.length === 3) {
+    return `${partes[2]}/${partes[1]}/${partes[0]}`;
+  }
+  return isoDate;
+}
+
 export function formatHoraBrasilia(isoDateTime: string) {
   return new Intl.DateTimeFormat("pt-BR", {
     hour: "2-digit",

@@ -235,6 +235,7 @@ export type Recibo = {
   status: string;
   data_emissao: string;
   criado_em: string;
+  paciente_id?: number;
   paciente_nome?: string;
   paciente_cpf?: string;
 };
@@ -246,3 +247,30 @@ export function getRecibosPaciente(pacienteId: number) {
 export function getTodosRecibos() {
   return apiFetch<Recibo[]>("/recibos");
 }
+
+export type SessaoPendenteFinanceiro = {
+  id: number;
+  data_hora: string;
+  modalidade: string;
+  status: string;
+  status_pagamento: string | null;
+  valor_cobrado: number | null;
+  paciente_id: number;
+  paciente_nome: string;
+  paciente_telefone?: string | null;
+};
+
+export type ResumoFinanceiro = {
+  mes_referencia_atual: string;
+  faturamento_mes: number;
+  faturamento_ano: number;
+  qtd_recibos_mes: number;
+  total_pendente: number;
+  sessoes_pendentes: SessaoPendenteFinanceiro[];
+  recibos: Recibo[];
+};
+
+export function getResumoFinanceiro() {
+  return apiFetch<ResumoFinanceiro>("/financeiro/resumo");
+}
+

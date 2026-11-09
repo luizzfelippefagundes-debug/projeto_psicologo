@@ -370,6 +370,143 @@ async def validar_recibo_publico(token: str):
     return dict(recibo)
 
 
+@app.get("/financeiro/resumo")
+async def obter_resumo_financeiro(
+    profissional_id: int = Depends(auth.get_current_profissional_id)
+):
+    hoje = date.today()
+    mes_atual_str = f"{hoje.month:02d}/{hoje.year}"
+    
+    async with db.pool.acquire() as conn:
+        # 1. Total faturado no mês atual (soma de recibos do mês)
+        faturamento_mes = await conn.fetchval(
+            """
+            SELECT COALESCE(SUM(valor), 0)
+            FROM recibos
+            WHERE profissional_id = $1 
+              AND status = 'emitido'
+              AND (mes_referencia = $2 OR (EXTRACT(MONTH FROM data_emissao) = $3 AND EXTRACT(YEAR FROM data_emissao) = $4))
+            """,
+            profissional_id,
+            mes_atual_str,
+            hoje.month,
+            hoje.year,
+        )
+        
+        # 2. Total no ano corrente
+        faturamento_ano = await conn.fetchval(
+            """
+            SELECT COALESCE(SUM(valor), 0)
+            FROM recibos
+            WHERE profissional_id = $1 
+              AND status = 'emitido'
+              AND EXTRACT(YEAR FROM data_emissao) = $2
+            """,
+            profissional_id,
+            hoje.year,
+        )
+
+        # 3. Total de recibos emitidos no mês
+        qtd_recibos_mes = await conn.fetchval(
+            """
+            SELECT COUNT(*)
+            FROM recibos
+            WHERE profissional_id = $1 
+              AND status = 'emitido'
+              AND EXTRACT(MONTH FROM data_emissao) = $2 AND EXTRACT(YEAR FROM data_emissao) = $3
+            """,
+            profissional_id,
+            hoje.month,
+            hoje.year,
+        )
+
+        # 4. Sessões pendentes de pagamento (realizadas e ainda não quitadas)
+        sessoes_pendentes_rows = await conn.fetch(
+            """
+            SELECT s.id, s.data_hora, s.modalidade, s.status, s.status_pagamento,
+                   s.valor_cobrado, p.id AS paciente_id, p.nome AS paciente_nome, p.telefone AS paciente_telefone
+            FROM sessoes s
+            JOIN pacientes p ON p.id = s.paciente_id
+            WHERE s.profissional_id = $1
+              AND s.status IN ('concluida', 'confirmada')
+              AND s.data_hora <= now()
+              AND (s.status_pagamento IS NULL OR s.status_pagamento = 'pendente')
+            ORDER BY s.data_hora DESC
+            LIMIT 20
+            """,
+            profissional_id,
+        )
+
+        total_pendente_estimado = sum(
+            float(r["valor_cobrado"]) if r["valor_cobrado"] else 200.00
+            for r in sessoes_pendentes_rows
+        )
+
+        # 5. Lista dos últimos 25 recibos emitidos
+        ultimos_recibos = await conn.fetch(
+            """
+            SELECT r.id, r.numero_recibo, r.valor, r.valor_extenso, r.forma_pagamento,
+                   r.mes_referencia, r.datas_sessoes, r.descricao, r.token_validacao,
+                   r.status, r.data_emissao, r.criado_em,
+                   p.id AS paciente_id, p.nome AS paciente_nome, p.cpf AS paciente_cpf
+            FROM recibos r
+            JOIN pacientes p ON p.id = r.paciente_id
+            WHERE r.profissional_id = $1
+            ORDER BY r.data_emissao DESC, r.id DESC
+            LIMIT 25
+            """,
+            profissional_id,
+        )
+
+    return {
+        "mes_referencia_atual": mes_atual_str,
+        "faturamento_mes": float(faturamento_mes),
+        "faturamento_ano": float(faturamento_ano),
+        "qtd_recibos_mes": qtd_recibos_mes,
+        "total_pendente": float(total_pendente_estimado),
+        "sessoes_pendentes": [dict(r) for r in sessoes_pendentes_rows],
+        "recibos": [dict(r) for r in ultimos_recibos],
+    }
+
+
+class AtualizarPagamentoSessaoBody(BaseModel):
+    status_pagamento: str
+    forma_pagamento: str | None = "pix"
+    valor_cobrado: float | None = None
+
+
+@app.patch("/sessoes/{sessao_id}/pagamento")
+async def atualizar_pagamento_sessao(
+    sessao_id: int,
+    body: AtualizarPagamentoSessaoBody,
+    profissional_id: int = Depends(auth.get_current_profissional_id)
+):
+    async with db.pool.acquire() as conn:
+        sessao = await conn.fetchval(
+            "SELECT id FROM sessoes WHERE id = $1 AND profissional_id = $2",
+            sessao_id, profissional_id
+        )
+        if not sessao:
+            raise HTTPException(status_code=404, detail="Sessão não encontrada")
+
+        await conn.execute(
+            """
+            UPDATE sessoes
+            SET status_pagamento = $1,
+                forma_pagamento = $2,
+                valor_cobrado = COALESCE($3, valor_cobrado),
+                data_pagamento = CASE WHEN $1 = 'pago' THEN CURRENT_DATE ELSE data_pagamento END
+            WHERE id = $4 AND profissional_id = $5
+            """,
+            body.status_pagamento,
+            body.forma_pagamento,
+            body.valor_cobrado,
+            sessao_id,
+            profissional_id,
+        )
+    return {"ok": True}
+
+
 class EstruturarEvolucaoBody(BaseModel):
     relato: str
 

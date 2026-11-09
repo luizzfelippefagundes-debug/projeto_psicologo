@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useClerk } from "@clerk/nextjs";
 import { useState } from "react";
-import { Calendar, Home, LogOut, Menu, Mic, Settings, Users } from "lucide-react";
+import { Calendar, CircleDollarSign, Home, LogOut, Menu, Mic, Settings, Users } from "lucide-react";
 import type { Profissional } from "@/lib/api";
 import { iniciais } from "@/lib/format";
 
@@ -12,6 +12,7 @@ const NAV_ITEMS = [
   { href: "/", label: "Visão geral", Icon: Home },
   { href: "/pacientes", label: "Pacientes", Icon: Users },
   { href: "/agenda", label: "Agenda", Icon: Calendar },
+  { href: "/financeiro", label: "Financeiro", Icon: CircleDollarSign },
   { href: "/plaud", label: "Plaud", Icon: Mic },
   { href: "/configuracoes", label: "Configurações", Icon: Settings },
 ];
