@@ -1,7 +1,19 @@
 "use client";
 
-import { useState } from "react";
-import { Plus, FileText, Lock, Sparkles, Check, ChevronDown, ChevronUp } from "lucide-react";
+import { useState, useRef, useEffect } from "react";
+import {
+  Plus,
+  FileText,
+  Lock,
+  Sparkles,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Mic,
+  Square,
+  Loader2,
+  RefreshCw,
+} from "lucide-react";
 import type { EvolucaoProntuario } from "@/lib/api";
 
 export function ProntuarioEvolucaoTab({
@@ -16,12 +28,125 @@ export function ProntuarioEvolucaoTab({
   const [salvando, setSalvando] = useState(false);
   const [expandidoId, setExpandidoId] = useState<number | null>(evolucoesIniciais[0]?.id ?? null);
 
+  // Estados de IA e Gravação
+  const [gravando, setGravando] = useState(false);
+  const [tempoGravacao, setTempoGravacao] = useState(0);
+  const [processandoIA, setProcessandoIA] = useState(false);
+  const [relatoLivre, setRelatoLivre] = useState("");
+  const recognitionRef = useRef<any>(null);
+  const timerRef = useRef<NodeJS.Timeout | null>(null);
+
   // Campos CFP
   const [demanda, setDemanda] = useState("");
   const [intervencao, setIntervencao] = useState("");
   const [evolucao, setEvolucao] = useState("");
   const [encaminhamentos, setEncaminhamentos] = useState("");
   const [notasConfidenciais, setNotasConfidenciais] = useState("");
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current) clearInterval(timerRef.current);
+      if (recognitionRef.current) recognitionRef.current.stop();
+    };
+  }, []);
+
+  function iniciarGravacaoVoz() {
+    // Web Speech API nativa (SpeechRecognition)
+    const SpeechRecognition =
+      (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+
+    if (!SpeechRecognition) {
+      const texto = prompt(
+        "Seu navegador não suporta ditado direto por voz. Digite ou cole suas anotações brutas para a IA estruturar:"
+      );
+      if (texto) processarComIA(texto);
+      return;
+    }
+
+    try {
+      const recognition = new SpeechRecognition();
+      recognition.lang = "pt-BR";
+      recognition.continuous = true;
+      recognition.interimResults = true;
+
+      let transcricaoCompleta = "";
+
+      recognition.onstart = () => {
+        setGravando(true);
+        setTempoGravacao(0);
+        timerRef.current = setInterval(() => {
+          setTempoGravacao((t) => t + 1);
+        }, 1000);
+      };
+
+      recognition.onresult = (event: any) => {
+        let textoAtual = "";
+        for (let i = 0; i < event.results.length; i++) {
+          textoAtual += event.results[i][0].transcript + " ";
+        }
+        transcricaoCompleta = textoAtual;
+        setRelatoLivre(textoAtual);
+      };
+
+      recognition.onerror = () => {
+        pararGravacao(transcricaoCompleta);
+      };
+
+      recognition.onend = () => {
+        pararGravacao(transcricaoCompleta);
+      };
+
+      recognitionRef.current = recognition;
+      recognition.start();
+    } catch {
+      alert("Não foi possível acessar o microfone.");
+    }
+  }
+
+  function pararGravacao(textoFinal?: string) {
+    if (timerRef.current) {
+      clearInterval(timerRef.current);
+      timerRef.current = null;
+    }
+    setGravando(false);
+    if (recognitionRef.current) {
+      try {
+        recognitionRef.current.stop();
+      } catch {}
+      recognitionRef.current = null;
+    }
+
+    const texto = textoFinal || relatoLivre;
+    if (texto.trim().length > 5) {
+      processarComIA(texto);
+    }
+  }
+
+  async function processarComIA(textoParaProcessar: string) {
+    setProcessandoIA(true);
+    setMostrandoForm(true);
+
+    try {
+      const res = await fetch("/api/ia/estruturar-evolucao", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ relato: textoParaProcessar }),
+      });
+
+      if (!res.ok) throw new Error("Erro na IA");
+      const dados = await res.json();
+
+      if (dados.demanda) setDemanda(dados.demanda);
+      if (dados.intervencao) setIntervencao(dados.intervencao);
+      if (dados.evolucao) setEvolucao(dados.evolucao);
+      if (dados.encaminhamentos) setEncaminhamentos(dados.encaminhamentos);
+      if (dados.notas_confidenciais) setNotasConfidenciais(dados.notas_confidenciais);
+    } catch {
+      alert("Não foi possível processar automaticamente com a IA. Você pode preencher manualmente.");
+    } finally {
+      setProcessandoIA(false);
+    }
+  }
 
   async function handleSalvar(e: React.FormEvent) {
     e.preventDefault();
@@ -36,7 +161,8 @@ export function ProntuarioEvolucaoTab({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-            demanda,
+          paciente_id: pacienteId,
+          demanda,
           intervencao,
           evolucao,
           encaminhamentos: encaminhamentos || null,
@@ -67,40 +193,101 @@ export function ProntuarioEvolucaoTab({
       setEvolucao("");
       setEncaminhamentos("");
       setNotasConfidenciais("");
-    } catch (err) {
+      setRelatoLivre("");
+    } catch {
       alert("Falha ao registrar evolução no prontuário.");
     } finally {
       setSalvando(false);
     }
   }
 
+  function formatarTempo(segundos: number) {
+    const mins = Math.floor(segundos / 60);
+    const segs = segundos % 60;
+    return `${mins.toString().padStart(2, "0")}:${segs.toString().padStart(2, "0")}`;
+  }
+
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h3 className="text-base font-bold text-fg">Prontuário & Evolução Clínica (Padrão CFP)</h3>
           <p className="text-xs text-muted">
-            Estruturado conforme a Resolução CFP nº 01/2009 para guarda e sigilo profissional.
+            Estruturado conforme a Resolução CFP nº 01/2009. Fale livremente ou digite.
           </p>
         </div>
-        {!mostrandoForm && (
-          <button
-            type="button"
-            onClick={() => setMostrandoForm(true)}
-            className="flex items-center gap-2 rounded-xl bg-accent px-4 py-2 text-xs font-bold text-white shadow-sm hover:opacity-90 transition cursor-pointer"
-          >
-            <Plus className="size-4" />
-            Nova Evolução
-          </button>
-        )}
+
+        <div className="flex items-center gap-2">
+          {gravando ? (
+            <button
+              type="button"
+              onClick={() => pararGravacao()}
+              className="flex items-center gap-2 rounded-xl bg-red-600 px-4 py-2 text-xs font-bold text-white shadow animate-pulse hover:bg-red-700 transition cursor-pointer"
+            >
+              <Square className="size-3.5 fill-white" />
+              <span>Parar ({formatarTempo(tempoGravacao)})</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={processandoIA}
+              onClick={iniciarGravacaoVoz}
+              className="flex items-center gap-2 rounded-xl bg-gradient-to-r from-accent to-accent-dark px-4 py-2 text-xs font-bold text-white shadow hover:opacity-95 transition cursor-pointer disabled:opacity-50"
+              title="Grave suas impressões da sessão por voz e a IA estrutura no padrão CFP"
+            >
+              <Mic className="size-4" />
+              <span>Ditar com IA</span>
+              <Sparkles className="size-3.5 text-gold" />
+            </button>
+          )}
+
+          {!mostrandoForm && !gravando && (
+            <button
+              type="button"
+              onClick={() => setMostrandoForm(true)}
+              className="flex items-center gap-1.5 rounded-xl border border-border bg-background px-3 py-2 text-xs font-semibold text-fg hover:bg-accent-soft transition cursor-pointer"
+            >
+              <Plus className="size-3.5" />
+              Digitar
+            </button>
+          )}
+        </div>
       </div>
 
-      {mostrandoForm && (
+      {/* Caixa de Ditado / Transcrição em Andamento */}
+      {gravando && (
+        <div className="rounded-2xl border border-red-200 bg-red-50/40 dark:bg-red-950/20 p-4 space-y-2 animate-aparecer">
+          <div className="flex items-center justify-between text-xs font-semibold text-red-700 dark:text-red-400">
+            <span className="flex items-center gap-2">
+              <span className="size-2.5 rounded-full bg-red-600 animate-ping" />
+              Gravando relato pós-sessão... Fale livremente.
+            </span>
+            <span className="font-mono">{formatarTempo(tempoGravacao)}</span>
+          </div>
+          <p className="text-xs text-fg/80 italic min-h-[30px]">
+            {relatoLivre || "Aguardando sua voz..."}
+          </p>
+        </div>
+      )}
+
+      {/* Processamento da IA */}
+      {processandoIA && (
+        <div className="rounded-2xl border border-accent/30 bg-accent-soft/40 p-6 text-center space-y-2 animate-aparecer">
+          <Loader2 className="size-6 text-accent animate-spin mx-auto" />
+          <h4 className="text-xs font-bold text-fg">Estruturando prontuário com IA...</h4>
+          <p className="text-[11px] text-muted">
+            Formatando queixa, intervenções e evolução clínica no padrão técnico do CFP.
+          </p>
+        </div>
+      )}
+
+      {mostrandoForm && !processandoIA && (
         <form onSubmit={handleSalvar} className="rounded-2xl border border-border bg-card p-5 space-y-4 shadow-sm animate-aparecer">
           <div className="flex items-center justify-between border-b border-border pb-3">
             <h4 className="text-sm font-bold text-fg flex items-center gap-2">
               <FileText className="size-4 text-accent" />
               Registro de Atendimento
+              {demanda && <span className="rounded-full bg-accent/10 px-2 py-0.5 text-[10px] font-bold text-accent">Preenchido com IA</span>}
             </h4>
             <button
               type="button"
@@ -207,7 +394,7 @@ export function ProntuarioEvolucaoTab({
           <FileText className="mx-auto size-8 text-muted mb-2 opacity-50" />
           <p className="text-sm font-semibold text-fg">Nenhuma evolução registrada ainda</p>
           <p className="text-xs text-muted mt-1">
-            Clique em "Nova Evolução" para registrar o atendimento nos padrões éticos do CFP.
+            Clique em <strong>"Ditar com IA"</strong> ou "Digitar" para registrar a sessão nos padrões éticos do CFP.
           </p>
         </div>
       ) : (
@@ -232,7 +419,7 @@ export function ProntuarioEvolucaoTab({
                     </span>
                   </div>
                   <div className="flex items-center gap-2 text-muted">
-                    {item.notas_confidenciais && <Lock className="size-3.5 text-gold"  />}
+                    {item.notas_confidenciais && <Lock className="size-3.5 text-gold" />}
                     {expandido ? <ChevronUp className="size-4" /> : <ChevronDown className="size-4" />}
                   </div>
                 </div>

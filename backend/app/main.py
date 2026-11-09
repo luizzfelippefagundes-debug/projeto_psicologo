@@ -207,6 +207,22 @@ async def validar_documento_publico(token: str):
         raise HTTPException(status_code=404, detail="Documento inválido ou não encontrado")
     return dict(doc)
 
+
+class EstruturarEvolucaoBody(BaseModel):
+    relato: str
+
+
+@app.post("/ia/estruturar-evolucao")
+async def endpoint_estruturar_evolucao_ia(
+    body: EstruturarEvolucaoBody,
+    profissional_id: int = Depends(auth.get_current_profissional_id)
+):
+    """Recebe o áudio/texto livre do psicólogo e devolve os 4 pilares do CFP."""
+    if not body.relato or not body.relato.strip():
+        raise HTTPException(status_code=400, detail="Relato não pode estar vazio")
+    resultado = await ia.estruturar_evolucao_cfp(body.relato.strip())
+    return resultado
+
 @app.get("/health")
 async def health():
     async with db.pool.acquire() as conn:
