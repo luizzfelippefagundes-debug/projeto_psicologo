@@ -1,10 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname } from "next/navigation";
+import { useClerk } from "@clerk/nextjs";
 import { useState } from "react";
 import { Calendar, Home, LogOut, Menu, Mic, Settings, Users } from "lucide-react";
-import { logout } from "@/lib/auth-client";
 import type { Profissional } from "@/lib/api";
 import { iniciais } from "@/lib/format";
 
@@ -18,13 +18,11 @@ const NAV_ITEMS = [
 
 export function Sidebar({ profissional }: { profissional: Profissional }) {
   const pathname = usePathname();
-  const router = useRouter();
+  const { signOut } = useClerk();
   const [open, setOpen] = useState(false);
 
   async function handleLogout() {
-    await logout();
-    router.push("/login");
-    router.refresh();
+    await signOut({ redirectUrl: "/entrar" });
   }
 
   return (

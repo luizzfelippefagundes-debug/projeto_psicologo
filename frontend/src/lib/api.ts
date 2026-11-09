@@ -1,4 +1,4 @@
-import { cookies } from "next/headers";
+import { auth } from "@clerk/nextjs/server";
 import { redirect } from "next/navigation";
 import type {
   AnamneseDetalhe,
@@ -19,16 +19,19 @@ import type {
 const API_URL = process.env.API_URL ?? "http://localhost:8000";
 
 async function apiFetch<T>(path: string): Promise<T> {
-  const cookieStore = await cookies();
-  const session = cookieStore.get("session");
+  const { getToken } = await auth();
+  const token = await getToken();
 
   const res = await fetch(`${API_URL}${path}`, {
     cache: "no-store",
-    headers: session ? { Cookie: `session=${session.value}` } : undefined,
+    headers: token ? { Authorization: `Bearer ${token}` } : undefined,
   });
 
   if (res.status === 401) {
-    redirect("/login");
+    redirect("/entrar");
+  }
+  if (res.status === 403) {
+    redirect("/sem-acesso");
   }
   if (!res.ok) {
     throw new Error(`Falha ao buscar ${path}: HTTP ${res.status}`);

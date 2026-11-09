@@ -1,5 +1,5 @@
 import { put } from "@vercel/blob";
-import { cookies } from "next/headers";
+import { auth } from "@clerk/nextjs/server";
 import { NextRequest, NextResponse } from "next/server";
 
 const API_URL = process.env.API_URL ?? "http://localhost:8000";
@@ -12,14 +12,14 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const cookieStore = await cookies();
-  const session = cookieStore.get("session");
-  if (!session) {
+  const { getToken } = await auth();
+  const token = await getToken();
+  if (!token) {
     return NextResponse.json({ error: "Não autenticado" }, { status: 401 });
   }
 
   const meRes = await fetch(`${API_URL}/auth/me`, {
-    headers: { Cookie: `session=${session.value}` },
+    headers: { Authorization: `Bearer ${token}` },
     cache: "no-store",
   });
   if (!meRes.ok) {

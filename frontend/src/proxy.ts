@@ -2,33 +2,15 @@ import { clerkMiddleware } from "@clerk/nextjs/server";
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 
-const PUBLIC_PATHS = ["/login", "/signup"];
-// O formulário de anamnese é aberto pelo paciente, sem login — a profissional
-// também pode abrir o mesmo link estando logada (ex: pra conferir).
-const ALWAYS_PUBLIC_PATHS = ["/anamnese"];
+// Páginas abertas: entrada/cadastro do profissional, aviso de sem acesso, agendamento e anamnese
+// do paciente. /api/* roda pelo clerkMiddleware (o route handler precisa do auth()), mas nunca
+// redireciona: sem sessão, quem responde é o backend (401).
+const ABERTAS = ["/entrar", "/cadastro", "/sem-acesso", "/agendar", "/anamnese", "/api"];
 
-function proxyDaProfissional(request: NextRequest) {
+function proxyDoProfissional(request: NextRequest, userId: string | null) {
   const { pathname } = request.nextUrl;
-  // /agendar/* tem seu próprio auth (Clerk, do lado do paciente — ver
-  // ehRotaAgendarProtegida abaixo), não depende do cookie de sessão da profissional.
-  if (
-    ALWAYS_PUBLIC_PATHS.some((path) => pathname.startsWith(path)) ||
-    pathname.startsWith("/agendar")
-  ) {
-    return NextResponse.next();
-  }
-
-  const isPublic = PUBLIC_PATHS.some((path) => pathname.startsWith(path));
-  const hasSession = request.cookies.has("session");
-
-  if (!hasSession && !isPublic) {
-    return NextResponse.redirect(new URL("/login", request.url));
-  }
-
-  if (hasSession && isPublic) {
-    return NextResponse.redirect(new URL("/", request.url));
-  }
-
+  if (ABERTAS.some((p) => pathname.startsWith(p))) return NextResponse.next();
+  if (!userId) return NextResponse.redirect(new URL("/entrar", request.url));
   return NextResponse.next();
 }
 
@@ -51,15 +33,16 @@ export default clerkMiddleware(async (auth, request) => {
       unauthenticatedUrl: new URL(`/agendar/${slug}/entrar`, request.url).toString(),
     });
   }
-  return proxyDaProfissional(request);
+  const { userId } = await auth();
+  return proxyDoProfissional(request, userId);
 });
 
 export const config = {
-  // /api/* fica de fora — é o proxy pro backend (next.config.ts), não uma página;
-  // chamada sem sessão deve virar 401 do backend, não um redirect pra tela de login.
+  // /api/* NÃO fica de fora: o route handler (app/api/[...caminho]) usa auth() do Clerk, que
+  // exige o middleware. proxyDoProfissional deixa /api passar sem redirect (401 vem do backend).
   // manifest/sw/ícones do PWA também ficam de fora — o navegador busca isso direto
-  // (às vezes sem cookie) pra checar instalabilidade, e um redirect pro /login quebra isso.
+  // (às vezes sem cookie) pra checar instalabilidade, e um redirect pro /entrar quebra isso.
   matcher: [
-    "/((?!api|_next/static|_next/image|favicon.ico|manifest.webmanifest|sw.js|icon-.*\\.png|apple-touch-icon.png).*)",
+    "/((?!_next/static|_next/image|favicon.ico|manifest.webmanifest|sw.js|icon-.*\\.png|apple-touch-icon.png).*)",
   ],
 };
