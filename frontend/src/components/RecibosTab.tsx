@@ -516,9 +516,9 @@ export function RecibosTab({
               <div className="flex items-center gap-2 shrink-0">
                 <button
                   type="button"
-                  onClick={() => setReciboParaImprimir(item)}
-                  className="flex items-center gap-1.5 rounded-xl border border-border bg-background px-3 py-2 text-xs font-semibold text-fg hover:bg-accent-soft hover:text-accent transition cursor-pointer"
-                  title="Visualizar e Imprimir Recibo em PDF"
+                  onClick={() => window.open(`/recibos/${item.id}/imprimir`, "_blank")}
+                  className="flex items-center gap-1.5 rounded-xl bg-accent px-3.5 py-2 text-xs font-bold text-white shadow-sm hover:opacity-95 transition cursor-pointer"
+                  title="Abrir Recibo Oficial para Impressão / Salvar PDF"
                 >
                   <Printer className="size-3.5" />
                   Imprimir / PDF
@@ -573,9 +573,9 @@ export function RecibosTab({
             <div className="flex items-center gap-3">
               <button
                 type="button"
-                onClick={() => window.print()}
+                onClick={() => window.open(`/recibos/${reciboParaImprimir.id}/imprimir`, "_blank")}
                 className="flex items-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 px-5 py-2 text-xs font-bold text-white shadow-md transition cursor-pointer"
-                title="Abrir diálogo de impressão do navegador (Salvar como PDF)"
+                title="Abrir página de impressão oficial (Salvar como PDF)"
               >
                 <Printer className="size-4" />
                 <span>Imprimir / Salvar PDF</span>
