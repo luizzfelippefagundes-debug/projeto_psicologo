@@ -17,6 +17,28 @@ import {
 import type { Recibo } from "@/lib/api";
 import type { Paciente, SessaoHistorico } from "@/lib/format";
 
+// Máscaras automáticas brasileiras
+function formatarCpf(val: string) {
+  const d = val.replace(/\D/g, "").slice(0, 11);
+  if (d.length <= 3) return d;
+  if (d.length <= 6) return `${d.slice(0, 3)}.${d.slice(3)}`;
+  if (d.length <= 9) return `${d.slice(0, 3)}.${d.slice(3, 6)}.${d.slice(6)}`;
+  return `${d.slice(0, 3)}.${d.slice(3, 6)}.${d.slice(6, 9)}-${d.slice(9)}`;
+}
+
+function formatarData(val: string) {
+  const d = val.replace(/\D/g, "").slice(0, 8);
+  if (d.length <= 2) return d;
+  if (d.length <= 4) return `${d.slice(0, 2)}/${d.slice(2)}`;
+  return `${d.slice(0, 2)}/${d.slice(2, 4)}/${d.slice(4)}`;
+}
+
+function formatarMes(val: string) {
+  const d = val.replace(/\D/g, "").slice(0, 6);
+  if (d.length <= 2) return d;
+  return `${d.slice(0, 2)}/${d.slice(2)}`;
+}
+
 export function RecibosTab({
   paciente,
   sessoes,
@@ -36,10 +58,12 @@ export function RecibosTab({
   const agora = new Date();
   const mesPadrao = `${String(agora.getMonth() + 1).padStart(2, "0")}/${agora.getFullYear()}`;
 
-  const [mesReferencia, setMesReferencia] = useState(mesPadrao);
-  const [pacienteCpf, setPacienteCpf] = useState(paciente.cpf || "");
-  const [formaPagamento, setFormaPagamento] = useState("pix");
   const [valor, setValor] = useState("200.00");
+  const [mesReferencia, setMesReferencia] = useState(mesPadrao);
+  const [formaPagamento, setFormaPagamento] = useState("pix");
+  const [pacienteCpf, setPacienteCpf] = useState(
+    paciente.cpf ? formatarCpf(paciente.cpf) : ""
+  );
   const [datasSelecionadas, setDatasSelecionadas] = useState<string[]>([]);
   const [novaDataManual, setNovaDataManual] = useState("");
 
@@ -61,10 +85,30 @@ export function RecibosTab({
   }
 
   function adicionarDataManual() {
-    const limpa = novaDataManual.trim();
-    if (limpa && !datasSelecionadas.includes(limpa)) {
+    let limpa = novaDataManual.trim();
+    if (!limpa) return;
+
+    // Se digitou só números (ex: 05022001), formata automaticamente
+    limpa = formatarData(limpa);
+
+    if (limpa.length >= 8 && !datasSelecionadas.includes(limpa)) {
       setDatasSelecionadas([...datasSelecionadas, limpa]);
+      // Atualiza mês de referência automaticamente baseado na data adicionada se desejado
+      const partes = limpa.split("/");
+      if (partes.length === 3 && partes[1] && partes[2]) {
+        setMesReferencia(`${partes[1]}/${partes[2]}`);
+      }
       setNovaDataManual("");
+    }
+  }
+
+  function adicionarPeloCalendario(dataYMD: string) {
+    if (!dataYMD) return;
+    const [y, m, d] = dataYMD.split("-");
+    const dataFormatada = `${d}/${m}/${y}`;
+    if (!datasSelecionadas.includes(dataFormatada)) {
+      setDatasSelecionadas([...datasSelecionadas, dataFormatada]);
+      setMesReferencia(`${m}/${y}`);
     }
   }
 
@@ -180,7 +224,27 @@ export function RecibosTab({
             </button>
           </div>
 
+          {/* Linha 1: Valor em primeiro lugar, seguido de Mês de Referência e Forma de Pagamento */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div>
+              <label className="block text-xs font-semibold text-fg mb-1">
+                Valor Total (R$) *
+              </label>
+              <div className="relative">
+                <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-bold text-muted">
+                  R$
+                </span>
+                <input
+                  type="text"
+                  value={valor}
+                  onChange={(e) => setValor(e.target.value)}
+                  placeholder="200,00"
+                  className="w-full rounded-xl border border-border bg-background pl-9 pr-3 py-2 text-sm text-fg font-bold focus:outline-none focus:ring-1 focus:ring-accent"
+                  required
+                />
+              </div>
+            </div>
+
             <div>
               <label className="block text-xs font-semibold text-fg mb-1">
                 Mês de Referência *
@@ -188,23 +252,9 @@ export function RecibosTab({
               <input
                 type="text"
                 value={mesReferencia}
-                onChange={(e) => setMesReferencia(e.target.value)}
-                placeholder="Ex: 11/2026"
-                className="w-full rounded-xl border border-border bg-background px-3 py-2 text-xs text-fg focus:outline-none focus:ring-1 focus:ring-accent"
-                required
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-fg mb-1">
-                Valor Total (R$) *
-              </label>
-              <input
-                type="text"
-                value={valor}
-                onChange={(e) => setValor(e.target.value)}
-                placeholder="Ex: 600.00"
-                className="w-full rounded-xl border border-border bg-background px-3 py-2 text-xs text-fg focus:outline-none focus:ring-1 focus:ring-accent font-semibold"
+                onChange={(e) => setMesReferencia(formatarMes(e.target.value))}
+                placeholder="MM/AAAA"
+                className="w-full rounded-xl border border-border bg-background px-3 py-2 text-xs text-fg focus:outline-none focus:ring-1 focus:ring-accent font-mono"
                 required
               />
             </div>
@@ -226,6 +276,7 @@ export function RecibosTab({
             </div>
           </div>
 
+          {/* Linha 2: CPF com máscara automática e Datas com máscara e seletor */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className="block text-xs font-semibold text-fg mb-1">
@@ -234,9 +285,10 @@ export function RecibosTab({
               <input
                 type="text"
                 value={pacienteCpf}
-                onChange={(e) => setPacienteCpf(e.target.value)}
-                placeholder="Ex: 123.456.789-00"
-                className="w-full rounded-xl border border-border bg-background px-3 py-2 text-xs text-fg focus:outline-none focus:ring-1 focus:ring-accent"
+                onChange={(e) => setPacienteCpf(formatarCpf(e.target.value))}
+                placeholder="000.000.000-00"
+                maxLength={14}
+                className="w-full rounded-xl border border-border bg-background px-3 py-2 text-xs text-fg font-mono focus:outline-none focus:ring-1 focus:ring-accent"
               />
               <span className="text-[10px] text-muted">Salvo automaticamente no cadastro do paciente.</span>
             </div>
@@ -249,19 +301,63 @@ export function RecibosTab({
                 <input
                   type="text"
                   value={novaDataManual}
-                  onChange={(e) => setNovaDataManual(e.target.value)}
+                  onChange={(e) => setNovaDataManual(formatarData(e.target.value))}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      adicionarDataManual();
+                    }
+                  }}
                   placeholder="DD/MM/AAAA"
-                  className="w-full rounded-xl border border-border bg-background px-3 py-1.5 text-xs text-fg focus:outline-none focus:ring-1 focus:ring-accent"
+                  maxLength={10}
+                  className="w-full rounded-xl border border-border bg-background px-3 py-1.5 text-xs text-fg font-mono focus:outline-none focus:ring-1 focus:ring-accent"
                 />
                 <button
                   type="button"
                   onClick={adicionarDataManual}
-                  className="rounded-xl border border-border bg-background px-3 py-1.5 text-xs font-semibold text-fg hover:bg-accent-soft"
+                  className="rounded-xl border border-border bg-background px-3 py-1.5 text-xs font-semibold text-fg hover:bg-accent-soft shrink-0 cursor-pointer"
                 >
                   Adicionar
                 </button>
+                <input
+                  type="date"
+                  onChange={(e) => {
+                    adicionarPeloCalendario(e.target.value);
+                    e.target.value = "";
+                  }}
+                  className="rounded-xl border border-border bg-background px-2 py-1.5 text-xs text-muted hover:text-fg shrink-0 cursor-pointer"
+                  title="Selecionar data no calendário"
+                />
               </div>
 
+              {/* Tags das datas já incluídas no recibo */}
+              {datasSelecionadas.length > 0 && (
+                <div className="space-y-1 mb-2">
+                  <span className="text-[10px] font-semibold text-fg block">
+                    Datas incluídas neste recibo ({datasSelecionadas.length}):
+                  </span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {datasSelecionadas.map((dt) => (
+                      <span
+                        key={dt}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-accent/10 border border-accent/30 px-2.5 py-0.5 text-xs font-semibold text-accent font-mono"
+                      >
+                        {dt}
+                        <button
+                          type="button"
+                          onClick={() => alternarData(dt)}
+                          className="hover:text-red-500 cursor-pointer"
+                          title="Remover data"
+                        >
+                          <X className="size-3" />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Sugestões da agenda */}
               {datasSessoesDisponiveis.length > 0 && (
                 <div className="space-y-1">
                   <span className="text-[10px] text-muted block">Sessões recentes encontradas na agenda:</span>
@@ -273,7 +369,7 @@ export function RecibosTab({
                           key={dt}
                           type="button"
                           onClick={() => alternarData(dt)}
-                          className={`rounded-lg px-2 py-0.5 text-[11px] font-medium transition cursor-pointer ${
+                          className={`rounded-lg px-2 py-0.5 text-[11px] font-medium transition cursor-pointer font-mono ${
                             sel
                               ? "bg-accent text-white"
                               : "border border-border bg-background text-muted hover:text-fg"
