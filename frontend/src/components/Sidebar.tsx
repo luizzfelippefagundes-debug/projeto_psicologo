@@ -9,7 +9,7 @@ import type { Profissional } from "@/lib/api";
 import { iniciais } from "@/lib/format";
 
 const NAV_ITEMS = [
-  { href: "/", label: "Visão geral", Icon: Home },
+  { href: "/dashboard", label: "Visão geral", Icon: Home },
   { href: "/pacientes", label: "Pacientes", Icon: Users },
   { href: "/agenda", label: "Agenda", Icon: Calendar },
   { href: "/financeiro", label: "Financeiro", Icon: CircleDollarSign },
