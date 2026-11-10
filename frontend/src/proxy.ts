@@ -9,7 +9,6 @@ const ABERTAS = ["/entrar", "/cadastro", "/sem-acesso", "/agendar", "/anamnese",
 
 function proxyDoProfissional(request: NextRequest, userId: string | null) {
   const { pathname } = request.nextUrl;
-  if (pathname === "/") return NextResponse.next();
   if (ABERTAS.some((p) => pathname.startsWith(p))) return NextResponse.next();
   if (!userId) return NextResponse.redirect(new URL("/entrar", request.url));
   return NextResponse.next();
