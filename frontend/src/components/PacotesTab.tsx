@@ -304,7 +304,33 @@ export function PacotesTab({ paciente, pacotesIniciais, sessoesDisponiveis = [] 
       {pacotesHistorico.length > 0 && (
         <div className="rounded-2xl border border-border bg-card p-5 shadow-[0_8px_24px_var(--color-shadow)]">
           <h4 className="text-[15px] font-bold text-fg mb-3">Histórico de Pacotes Anteriores</h4>
-          <div className="overflow-x-auto">
+
+          {/* CELULAR: cartões. A tabela de 5 colunas não cabe em 390px. */}
+          <ul className="flex flex-col gap-2.5 md:hidden">
+            {pacotesHistorico.map((p) => (
+              <li key={p.id} className="rounded-xl border border-border bg-sidebar/40 p-3.5">
+                <div className="flex items-start justify-between gap-3">
+                  <span className="min-w-0 truncate text-[14.5px] font-bold text-fg">{p.nome}</span>
+                  <span className="shrink-0 rounded-full border border-border bg-card px-2 py-0.5 text-[11px] font-semibold capitalize text-muted">
+                    {p.status}
+                  </span>
+                </div>
+                <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[12.5px] text-muted">
+                  <span className="font-mono font-semibold text-fg">
+                    {p.quantidade_utilizada}/{p.quantidade_total} sessões
+                  </span>
+                  <span aria-hidden>·</span>
+                  <span className="font-bold text-fg">
+                    R$ {Number(p.valor_total).toLocaleString("pt-BR", { minimumFractionDigits: 2 })}
+                  </span>
+                  <span aria-hidden>·</span>
+                  <span>{formatDataBrasilia(p.data_contratacao)}</span>
+                </div>
+              </li>
+            ))}
+          </ul>
+
+          <div className="rolagem-contida hidden overflow-x-auto md:block">
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="border-b border-border text-[11.5px] font-bold uppercase tracking-wider text-muted">
@@ -341,10 +367,12 @@ export function PacotesTab({ paciente, pacotesIniciais, sessoesDisponiveis = [] 
 
       {/* MODAL: CRIAR NOVO PACOTE */}
       {modalNovo && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
+        <div className="animar-fundo fixed inset-0 z-50 flex items-end justify-center bg-black/70 p-0 backdrop-blur-sm sm:items-center sm:p-4">
           <form
             onSubmit={handleCriarPacote}
-            className="w-full max-w-lg rounded-2xl border border-border bg-card p-6 shadow-2xl animate-in fade-in zoom-in-95 space-y-4"
+            // Sem max-h + overflow o formulário simplesmente vazava pra fora da tela
+            // do celular e não dava pra chegar no botão de salvar.
+            className="animar-folha rolagem-contida max-h-[88dvh] w-full max-w-lg space-y-4 overflow-y-auto rounded-t-2xl border border-border bg-card p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] shadow-2xl sm:rounded-2xl sm:pb-6"
           >
             <div className="flex items-center justify-between pb-3 border-b border-border">
               <div className="flex items-center gap-2">
@@ -473,10 +501,10 @@ export function PacotesTab({ paciente, pacotesIniciais, sessoesDisponiveis = [] 
 
       {/* MODAL: VINCULAR SESSÃO AO PACOTE */}
       {modalVincular && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
+        <div className="animar-fundo fixed inset-0 z-50 flex items-end justify-center bg-black/70 p-0 backdrop-blur-sm sm:items-center sm:p-4">
           <form
             onSubmit={handleVincularSessao}
-            className="w-full max-w-md rounded-2xl border border-border bg-card p-6 shadow-2xl animate-in fade-in zoom-in-95 space-y-4"
+            className="animar-folha rolagem-contida max-h-[88dvh] w-full max-w-md space-y-4 overflow-y-auto rounded-t-2xl border border-border bg-card p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] shadow-2xl sm:rounded-2xl sm:pb-6"
           >
             <div className="flex items-center justify-between pb-3 border-b border-border">
               <div className="flex items-center gap-2">

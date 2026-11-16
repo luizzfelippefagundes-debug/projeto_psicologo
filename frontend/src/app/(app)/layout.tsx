@@ -1,4 +1,6 @@
 import { Sidebar } from "@/components/Sidebar";
+import { BottomNavMobile } from "@/components/BottomNavMobile";
+import { NotificacaoPwa } from "@/components/BotaoInstalarPwa";
 import { getMe } from "@/lib/api";
 
 export default async function AppLayout({
@@ -9,9 +11,21 @@ export default async function AppLayout({
   const profissional = await getMe();
 
   return (
-    <div className="flex h-dvh flex-1 overflow-hidden">
+    <div
+      className="flex h-dvh flex-1 overflow-hidden"
+      data-tema={profissional.tema === "landing" ? "landing" : undefined}
+    >
       <Sidebar profissional={profissional} />
-      <main className="h-full flex-1 overflow-y-auto px-6 pb-8 pt-20 md:px-10 md:py-8">{children}</main>
+      {/*
+        Sem barra de cima no celular: o pt é só o notch + um respiro. O pb é a
+        barra de baixo + a barra de gestos + folga, senão o último cartão da
+        página fica escondido atrás dela.
+      */}
+      <main className="rolagem-contida h-full flex-1 overflow-y-auto px-4 pb-[calc(5.5rem+env(safe-area-inset-bottom))] pt-[calc(env(safe-area-inset-top)+1.25rem)] md:px-10 md:py-8 md:pb-8 md:pt-8">
+        {children}
+      </main>
+      <BottomNavMobile profissional={profissional} />
+      <NotificacaoPwa />
     </div>
   );
 }

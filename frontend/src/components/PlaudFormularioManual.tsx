@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { Plus, X } from "lucide-react";
+import { Plus, X, UploadCloud, Sparkles, Loader2 } from "lucide-react";
 
 const API_URL = "/api";
 
@@ -14,7 +14,46 @@ export function PlaudFormularioManual() {
   const [resumo, setResumo] = useState("");
   const [gravadoEm, setGravadoEm] = useState("");
   const [salvando, setSalvando] = useState(false);
+  const [gerandoResumo, setGerandoResumo] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
+
+  async function handleArquivo(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      setTranscricao(text);
+      if (!titulo) {
+        setTitulo(file.name.replace(/\.[^/.]+$/, ""));
+      }
+    } catch {
+      setErro("Não foi possível ler o arquivo.");
+    }
+  }
+
+  async function handleGerarResumo() {
+    if (!transcricao.trim()) {
+      setErro("Cole ou suba a transcrição antes de gerar o resumo.");
+      return;
+    }
+    setGerandoResumo(true);
+    setErro(null);
+    try {
+      const res = await fetch(`${API_URL}/ia/gerar-prontuario`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ texto: transcricao.trim() }),
+      });
+      if (!res.ok) throw new Error("Erro na IA");
+      const data = await res.json();
+      setResumo(data.resumo_curto || data.evolucao || "");
+    } catch {
+      setErro("Falha ao gerar resumo automático.");
+    } finally {
+      setGerandoResumo(false);
+    }
+  }
 
   function limpar() {
     setTitulo("");
@@ -108,26 +147,53 @@ export function PlaudFormularioManual() {
         </div>
 
         <div>
-          <label className="mb-1.5 block text-[13px] font-semibold text-muted">
-            Transcrição
-          </label>
+          <div className="mb-1.5 flex items-center justify-between">
+            <label className="block text-[13px] font-semibold text-muted">
+              Transcrição
+            </label>
+            <label className="flex items-center gap-1.5 text-xs font-semibold text-accent hover:underline cursor-pointer">
+              <UploadCloud className="h-3.5 w-3.5" />
+              <span>Subir arquivo (.txt / .md)</span>
+              <input type="file" accept=".txt,.md,.text" onChange={handleArquivo} className="hidden" />
+            </label>
+          </div>
           <textarea
             value={transcricao}
             onChange={(e) => setTranscricao(e.target.value)}
-            placeholder="Cole aqui a transcrição da Plaud..."
+            placeholder="Cole aqui a transcrição da Plaud ou suba o arquivo exportado..."
             rows={6}
             className="w-full rounded-xl border border-border bg-card px-3.5 py-3 text-[13.5px] leading-relaxed outline-none focus:border-accent"
           />
         </div>
 
         <div>
-          <label className="mb-1.5 block text-[13px] font-semibold text-muted">
-            Resumo
-          </label>
+          <div className="mb-1.5 flex items-center justify-between">
+            <label className="block text-[13px] font-semibold text-muted">
+              Resumo
+            </label>
+            <button
+              type="button"
+              onClick={handleGerarResumo}
+              disabled={gerandoResumo || !transcricao.trim()}
+              className="flex items-center gap-1.5 text-xs font-bold text-accent hover:underline disabled:opacity-40 cursor-pointer"
+            >
+              {gerandoResumo ? (
+                <>
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  <span>Gerando com IA...</span>
+                </>
+              ) : (
+                <>
+                  <Sparkles className="h-3.5 w-3.5" />
+                  <span>Gerar resumo com IA</span>
+                </>
+              )}
+            </button>
+          </div>
           <textarea
             value={resumo}
             onChange={(e) => setResumo(e.target.value)}
-            placeholder="Cole aqui o resumo da Plaud..."
+            placeholder="Cole aqui o resumo da Plaud ou clique em 'Gerar resumo com IA'..."
             rows={4}
             className="w-full rounded-xl border border-border bg-card px-3.5 py-3 text-[13.5px] leading-relaxed outline-none focus:border-accent"
           />

@@ -5,11 +5,16 @@ import {
   Cake,
   CalendarClock,
   CalendarDays,
+  Check,
   CheckCircle2,
+  Copy,
+  Edit3,
   Mail,
   MessageCircle,
   Phone,
+  Radio,
   ShieldCheck,
+  Sparkles,
   Stethoscope,
   Users,
   XCircle,
@@ -23,6 +28,8 @@ import { ProntuarioEvolucaoTab } from "@/components/ProntuarioEvolucaoTab";
 import { DocumentosTab } from "@/components/DocumentosTab";
 import { RecibosTab } from "@/components/RecibosTab";
 import { PacotesTab } from "@/components/PacotesTab";
+import { ModalEditarPaciente } from "@/components/ModalEditarPaciente";
+import { ModeloDeLaudoTab } from "@/components/ModeloDeLaudoTab";
 import type { EvolucaoProntuario, DocumentoPsicologico, Recibo, Profissional, PacoteSessao } from "@/lib/api";
 import {
   formatDataHoraBrasilia,
@@ -35,7 +42,19 @@ import {
 const API_URL = "/api";
 const ANOTACOES_MAX = 3000;
 
-const ABAS = ["Visão geral", "Prontuário CFP", "Pacotes de Sessões", "Recibos & Reembolso", "Documentos & Atestados", "Histórico de sessões", "Plaud", "Anamnese", "Laudos", "Anotações"] as const;
+const ABAS = [
+  "Visão geral",
+  "Prontuário CFP",
+  "Modelo de Laudo",
+  "Pacotes de Sessões",
+  "Recibos & Reembolso",
+  "Documentos & Atestados",
+  "Histórico de sessões",
+  "Plaud",
+  "Anamnese",
+  "Laudos",
+  "Anotações",
+] as const;
 type Aba = (typeof ABAS)[number];
 
 const STATUS_SESSAO_LABEL: Record<string, string> = {
@@ -69,18 +88,20 @@ export function PacienteDetalhe({
   pacotes?: PacoteSessao[];
   profissional?: Profissional | null;
 }) {
+  const [pacienteAtual, setPacienteAtual] = useState<Paciente>(paciente);
+  const [modalEditarAberto, setModalEditarAberto] = useState(false);
   const [aba, setAba] = useState<Aba>("Visão geral");
-  const [anotacoes, setAnotacoes] = useState(paciente.anotacoes ?? "");
+  const [anotacoes, setAnotacoes] = useState(pacienteAtual.anotacoes ?? "");
   const [salvandoAnotacoes, setSalvandoAnotacoes] = useState(false);
   const [anotacoesSalvas, setAnotacoesSalvas] = useState(true);
-  const [tags, setTags] = useState<string[]>(paciente.tags ?? []);
+  const [tags, setTags] = useState<string[]>(pacienteAtual.tags ?? []);
   const [tagInput, setTagInput] = useState("");
   const [adicionandoTag, setAdicionandoTag] = useState(false);
   const tagInputRef = useRef<HTMLInputElement>(null);
 
   async function salvarAnotacoes() {
     setSalvandoAnotacoes(true);
-    await fetch(`${API_URL}/pacientes/${paciente.id}`, {
+    await fetch(`${API_URL}/pacientes/${pacienteAtual.id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       credentials: "include",
@@ -96,7 +117,7 @@ export function PacienteDetalhe({
     const novas = [...tags, nova];
     setTags(novas);
     setTagInput("");
-    await fetch(`${API_URL}/pacientes/${paciente.id}`, {
+    await fetch(`${API_URL}/pacientes/${pacienteAtual.id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       credentials: "include",
@@ -107,7 +128,7 @@ export function PacienteDetalhe({
   async function removerTag(tag: string) {
     const novas = tags.filter((t) => t !== tag);
     setTags(novas);
-    await fetch(`${API_URL}/pacientes/${paciente.id}`, {
+    await fetch(`${API_URL}/pacientes/${pacienteAtual.id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       credentials: "include",
@@ -115,21 +136,29 @@ export function PacienteDetalhe({
     });
   }
 
-  const digitosTelefone = paciente.telefone.replace(/\D/g, "");
+  const digitosTelefone = pacienteAtual.telefone.replace(/\D/g, "");
   const linkWhatsapp = digitosTelefone
     ? `https://wa.me/${digitosTelefone.length <= 11 ? `55${digitosTelefone}` : digitosTelefone}`
     : null;
-  const ativo = paciente.status === "ativo";
+  const ativo = pacienteAtual.status === "ativo";
+  const ultimaGravacaoPlaud = gravacoesPlaud && gravacoesPlaud.length > 0 ? gravacoesPlaud[0] : null;
 
   return (
     <div>
+      <ModalEditarPaciente
+        paciente={pacienteAtual}
+        aberto={modalEditarAberto}
+        onFechar={() => setModalEditarAberto(false)}
+        onSalvo={(atualizado) => setPacienteAtual(atualizado)}
+      />
+
       <div className="mb-6 rounded-[28px] border border-border bg-card p-5 shadow-[0_8px_24px_var(--color-shadow)] sm:p-8">
         <div>
           <div className="min-w-0">
             <div className="flex flex-wrap items-start justify-between gap-4">
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-3">
-                  <h1 className="break-words text-2xl font-extrabold sm:text-4xl">{paciente.nome}</h1>
+                  <h1 className="break-words text-2xl font-extrabold sm:text-4xl">{pacienteAtual.nome}</h1>
                   <span
                     className={`shrink-0 whitespace-nowrap rounded-full border border-border px-3 py-1 text-[10.5px] font-extrabold uppercase tracking-wider ${
                       ativo ? "bg-accent-soft text-accent-dark" : "bg-card text-muted"
@@ -138,40 +167,50 @@ export function PacienteDetalhe({
                     {ativo ? "Ativo" : "Inativo"}
                   </span>
                 </div>
-                {paciente.email && (
-                  <p className="mt-1 break-all text-[15px] text-muted sm:text-[17px]">{paciente.email}</p>
+                {pacienteAtual.email && (
+                  <p className="mt-1 break-all text-[15px] text-muted sm:text-[17px]">{pacienteAtual.email}</p>
                 )}
                 <p className="mt-1 text-[12.5px] text-muted">
-                  Paciente desde {formatDataHoraBrasilia(paciente.criado_em)}
+                  Paciente desde {formatDataHoraBrasilia(pacienteAtual.criado_em)}
                 </p>
               </div>
-              {linkWhatsapp && (
-                <a
-                  href={linkWhatsapp}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="flex shrink-0 items-center gap-2 rounded-xl border border-border bg-accent-soft px-4 py-2.5 text-[11.5px] font-extrabold uppercase tracking-wider text-accent-dark transition-colors hover:bg-accent hover:text-white"
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setModalEditarAberto(true)}
+                  className="flex shrink-0 items-center gap-2 rounded-xl border border-border bg-card px-4 py-2.5 text-[11.5px] font-extrabold uppercase tracking-wider text-fg transition-colors hover:border-accent hover:text-accent shadow-sm"
                 >
-                  <MessageCircle className="h-4 w-4" strokeWidth={2.25} />
-                  WhatsApp
-                </a>
-              )}
+                  <Edit3 className="h-4 w-4" strokeWidth={2.25} />
+                  Editar Dados
+                </button>
+                {linkWhatsapp && (
+                  <a
+                    href={linkWhatsapp}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="flex shrink-0 items-center gap-2 rounded-xl border border-border bg-accent-soft px-4 py-2.5 text-[11.5px] font-extrabold uppercase tracking-wider text-accent-dark transition-colors hover:bg-accent hover:text-white"
+                  >
+                    <MessageCircle className="h-4 w-4" strokeWidth={2.25} />
+                    WhatsApp
+                  </a>
+                )}
+              </div>
             </div>
 
             <div className="mt-7 grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
-              <InfoTile Icon={Phone} label="Telefone" valor={paciente.telefone} />
-              <InfoTile Icon={Mail} label="E-mail" valor={paciente.email ?? "—"} />
-              <InfoTile Icon={Cake} label="Nascimento" valor={formatNascimento(paciente.data_nascimento)} />
+              <InfoTile Icon={Phone} label="Telefone" valor={pacienteAtual.telefone} />
+              <InfoTile Icon={Mail} label="E-mail" valor={pacienteAtual.email ?? "—"} />
+              <InfoTile Icon={Cake} label="Nascimento" valor={formatNascimento(pacienteAtual.data_nascimento)} />
               <InfoTile
                 Icon={Users}
                 label="Atendimento"
-                valor={paciente.tipo_atendimento === "individual" ? "Individual" : "Casal"}
+                valor={pacienteAtual.tipo_atendimento === "individual" ? "Individual" : "Casal"}
               />
-              <InfoTile Icon={Stethoscope} label="Procedimento" valor={labelProcedimento(paciente.tipo_procedimento)} />
+              <InfoTile Icon={Stethoscope} label="Procedimento" valor={labelProcedimento(pacienteAtual.tipo_procedimento)} />
               <InfoTile
                 Icon={CalendarClock}
                 label="Próxima sessão"
-                valor={paciente.proxima_sessao ? formatDataHoraBrasilia(paciente.proxima_sessao) : "—"}
+                valor={pacienteAtual.proxima_sessao ? formatDataHoraBrasilia(pacienteAtual.proxima_sessao) : "—"}
               />
             </div>
           </div>
@@ -250,6 +289,14 @@ export function PacienteDetalhe({
 
       {aba === "Visão geral" && (
         <div className="flex flex-col gap-4">
+          {ultimaGravacaoPlaud && (
+            <CardUltimoResumoPlaud
+              gravacao={ultimaGravacaoPlaud}
+              onIrParaProntuario={() => setAba("Prontuário CFP")}
+              onIrParaModeloLaudo={() => setAba("Modelo de Laudo")}
+            />
+          )}
+
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <StatCard
               Icon={CalendarDays}
@@ -278,10 +325,10 @@ export function PacienteDetalhe({
             <div className="min-w-0">
               <p className="text-[11px] font-extrabold uppercase tracking-wider text-muted">Consentimento LGPD</p>
               <p className="mt-0.5 text-[14.5px] font-semibold">
-                {paciente.consentimento_lgpd
+                {pacienteAtual.consentimento_lgpd
                   ? `Concedido${
-                      paciente.consentimento_lgpd_data
-                        ? ` em ${formatDataHoraBrasilia(paciente.consentimento_lgpd_data)}`
+                      pacienteAtual.consentimento_lgpd_data
+                        ? ` em ${formatDataHoraBrasilia(pacienteAtual.consentimento_lgpd_data)}`
                         : ""
                     }`
                   : "Não registrado"}
@@ -292,7 +339,24 @@ export function PacienteDetalhe({
       )}
 
       {aba === "Prontuário CFP" && (
-        <ProntuarioEvolucaoTab pacienteId={paciente.id} evolucoesIniciais={evolucoes ?? []} />
+        <div className="space-y-6">
+          {ultimaGravacaoPlaud && (
+            <CardUltimoResumoPlaud
+              gravacao={ultimaGravacaoPlaud}
+              onIrParaProntuario={() => {}}
+              onIrParaModeloLaudo={() => setAba("Modelo de Laudo")}
+            />
+          )}
+          <ProntuarioEvolucaoTab pacienteId={pacienteAtual.id} evolucoesIniciais={evolucoes ?? []} />
+        </div>
+      )}
+
+      {aba === "Modelo de Laudo" && (
+        <ModeloDeLaudoTab
+          pacienteId={pacienteAtual.id}
+          pacienteNome={pacienteAtual.nome}
+          gravacoesPlaud={gravacoesPlaud}
+        />
       )}
 
       {aba === "Pacotes de Sessões" && (
@@ -300,7 +364,12 @@ export function PacienteDetalhe({
       )}
 
       {aba === "Documentos & Atestados" && (
-        <DocumentosTab pacienteId={paciente.id} pacienteNome={paciente.nome} documentosIniciais={documentos ?? []} />
+        <DocumentosTab
+          pacienteId={pacienteAtual.id}
+          pacienteNome={pacienteAtual.nome}
+          documentosIniciais={documentos ?? []}
+          laudosIniciais={laudos ?? []}
+        />
       )}
 
       {aba === "Recibos & Reembolso" && (
@@ -764,6 +833,103 @@ function StatCard({ Icon, label, valor, cor }: { Icon: LucideIcon; label: string
         <Icon className="h-[18px] w-[18px] text-muted" strokeWidth={2} />
       </div>
       <p className="mt-3 text-4xl font-extrabold">{valor}</p>
+    </div>
+  );
+}
+
+function CardUltimoResumoPlaud({
+  gravacao,
+  onIrParaProntuario,
+  onIrParaModeloLaudo,
+}: {
+  gravacao: PlaudGravacaoPaciente;
+  onIrParaProntuario: () => void;
+  onIrParaModeloLaudo: () => void;
+}) {
+  const [copiado, setCopiado] = useState(false);
+  const [expandido, setExpandido] = useState(false);
+
+  const textoResumo = gravacao.resumo || gravacao.texto_curto || "Resumo ainda não processado.";
+
+  async function copiar() {
+    await navigator.clipboard.writeText(textoResumo);
+    setCopiado(true);
+    setTimeout(() => setCopiado(false), 2000);
+  }
+
+  return (
+    <div className="overflow-hidden rounded-[24px] border border-accent/30 bg-card p-5 shadow-[0_8px_24px_var(--color-shadow)] sm:p-6">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3.5">
+        <div className="flex items-center gap-3">
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-accent text-white shadow-sm">
+            <Radio className="h-5 w-5 animate-pulse" />
+          </span>
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="rounded-full bg-accent-soft px-2.5 py-0.5 text-[11px] font-extrabold uppercase tracking-wider text-accent-dark">
+                Último Resumo Plaud Note
+              </span>
+              <span className="text-[12px] text-muted">
+                Gravado em {formatDataHoraBrasilia(gravacao.gravado_em || gravacao.recebido_em)}
+              </span>
+            </div>
+            <h3 className="mt-0.5 text-base font-extrabold text-fg sm:text-lg">
+              {gravacao.titulo || "Sessão Clínica Gravada"}
+            </h3>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={copiar}
+            className="flex items-center gap-1.5 rounded-xl border border-border bg-card px-3 py-1.5 text-[12px] font-bold text-fg hover:border-accent hover:text-accent transition-colors"
+          >
+            {copiado ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+            {copiado ? "Copiado!" : "Copiar Resumo"}
+          </button>
+          <button
+            type="button"
+            onClick={onIrParaProntuario}
+            className="flex items-center gap-1.5 rounded-xl bg-accent-soft px-3 py-1.5 text-[12px] font-bold text-accent-dark hover:bg-accent hover:text-white transition-colors"
+          >
+            <Sparkles className="h-3.5 w-3.5" />
+            Evolução CFP
+          </button>
+          <button
+            type="button"
+            onClick={onIrParaModeloLaudo}
+            className="flex items-center gap-1.5 rounded-xl bg-accent px-3 py-1.5 text-[12px] font-bold text-white shadow-sm hover:bg-accent-dark transition-colors"
+          >
+            <Sparkles className="h-3.5 w-3.5" />
+            Enquadrar no Modelo de Laudo
+          </button>
+        </div>
+      </div>
+
+      <div className="mt-4">
+        <p className="text-[11px] font-extrabold uppercase tracking-wider text-muted">Resumo Clínico da Sessão</p>
+        <p className="mt-1.5 text-[14px] leading-relaxed text-fg/90 whitespace-pre-wrap">
+          {textoResumo}
+        </p>
+      </div>
+
+      {gravacao.transcricao && (
+        <div className="mt-4 border-t border-border/60 pt-3">
+          <button
+            type="button"
+            onClick={() => setExpandido(!expandido)}
+            className="text-[12.5px] font-bold text-accent hover:underline"
+          >
+            {expandido ? "Ocultar Transcrição Completa" : "Ver Transcrição Completa da Gravação"}
+          </button>
+          {expandido && (
+            <div className="mt-2 max-h-60 overflow-y-auto rounded-xl bg-accent-soft/30 p-3.5 text-[12.5px] leading-relaxed font-mono">
+              {gravacao.transcricao}
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }

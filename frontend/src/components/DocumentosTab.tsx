@@ -1,8 +1,25 @@
 "use client";
 
-import { useState } from "react";
-import { Plus, Award, Printer, Check, Copy, ShieldCheck, FileText, Calendar, Clock } from "lucide-react";
-import type { DocumentoPsicologico } from "@/lib/api";
+import { useState, useRef } from "react";
+import {
+  Plus,
+  Award,
+  Printer,
+  Check,
+  Copy,
+  ShieldCheck,
+  FileText,
+  Upload,
+  Download,
+  Trash2,
+  Paperclip,
+  Calendar,
+} from "lucide-react";
+import type { DocumentoPsicologico, Laudo } from "@/lib/api";
+import { formatDataHoraBrasilia } from "@/lib/format";
+
+const API_URL = "/api";
+const MAX_BYTES = 25 * 1024 * 1024;
 
 const TIPOS = [
   { id: "declaracao_comparecimento", label: "Declaração de Comparecimento (Trabalho/Escola)" },
@@ -10,6 +27,13 @@ const TIPOS = [
   { id: "relatorio_psicologico", label: "Relatório Psicológico (Norma CFP 06/2019)" },
   { id: "encaminhamento", label: "Encaminhamento Clínico (Psiquiatria/Médico)" },
 ] as const;
+
+function formatBytes(bytes: number | null): string {
+  if (!bytes) return "";
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
 
 function obterTextoPadrao(tipo: string, pacienteNome: string, dataStr: string) {
   if (tipo === "declaracao_comparecimento") {
@@ -34,14 +58,23 @@ function obterTituloPadrao(tipo: string) {
 export function DocumentosTab({
   pacienteId,
   pacienteNome,
-  documentosIniciais,
+  documentosIniciais = [],
+  laudosIniciais = [],
 }: {
   pacienteId: number;
   pacienteNome: string;
-  documentosIniciais: DocumentoPsicologico[];
+  documentosIniciais?: DocumentoPsicologico[];
+  laudosIniciais?: Laudo[];
 }) {
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const [documentos, setDocumentos] = useState<DocumentoPsicologico[]>(documentosIniciais);
+  const [anexos, setAnexos] = useState<Laudo[]>(laudosIniciais);
+  const [abaFiltro, setAbaFiltro] = useState<"todos" | "emitidos" | "anexos">("todos");
+
   const [mostrandoForm, setMostrandoForm] = useState(false);
+  const [enviandoAnexo, setEnviandoAnexo] = useState(false);
+  const [erroAnexo, setErroAnexo] = useState<string | null>(null);
+
   const hoje = new Date();
   const dataHojeStr = `${String(hoje.getDate()).padStart(2, "0")}/${String(hoje.getMonth() + 1).padStart(2, "0")}/${hoje.getFullYear()}`;
   const dataHojeISO = hoje.toISOString().split("T")[0];
@@ -66,6 +99,7 @@ export function DocumentosTab({
       const res = await fetch(`/api/pacientes/${pacienteId}/documentos`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        credentials: "include",
         body: JSON.stringify({
           tipo,
           titulo,
@@ -96,6 +130,67 @@ export function DocumentosTab({
     }
   }
 
+  async function handleUploadArquivo(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!fileInputRef.current) return;
+    fileInputRef.current.value = "";
+    if (!file) return;
+
+    if (file.size > MAX_BYTES) {
+      setErroAnexo("Arquivo muito grande. O limite máximo é 25 MB.");
+      return;
+    }
+
+    setErroAnexo(null);
+    setEnviandoAnexo(true);
+
+    try {
+      const formData = new FormData();
+      formData.append("file", file);
+      formData.append("paciente_id", String(pacienteId));
+
+      const uploadRes = await fetch("/blob/upload", { method: "POST", body: formData });
+      if (!uploadRes.ok) {
+        const data = await uploadRes.json().catch(() => ({}));
+        throw new Error(data.error ?? "Não foi possível carregar o arquivo.");
+      }
+
+      const { url, nome, tamanho_bytes } = await uploadRes.json();
+
+      const saveRes = await fetch(`${API_URL}/pacientes/${pacienteId}/laudos`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ nome, url, tamanho_bytes }),
+      });
+
+      if (!saveRes.ok) throw new Error("Erro ao salvar registro do anexo.");
+
+      const novoAnexo: Laudo = await saveRes.json();
+      setAnexos((prev) => [novoAnexo, ...prev]);
+    } catch (err: any) {
+      setErroAnexo(err.message || "Falha no envio do anexo.");
+    } finally {
+      setEnviandoAnexo(false);
+    }
+  }
+
+  async function handleExcluirAnexo(anexo: Laudo) {
+    if (!confirm(`Deseja excluir o arquivo "${anexo.nome}"?`)) return;
+
+    const res = await fetch("/blob/delete", {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ laudo_id: anexo.id, url: anexo.url }),
+    });
+
+    if (res.ok || res.status === 204) {
+      setAnexos((prev) => prev.filter((a) => a.id !== anexo.id));
+    } else {
+      alert("Não foi possível excluir o arquivo.");
+    }
+  }
+
   function copiarLinkValidacao(token: string, id: number) {
     const url = `${window.location.origin}/validar/${token}`;
     navigator.clipboard.writeText(url);
@@ -103,33 +198,63 @@ export function DocumentosTab({
     setTimeout(() => setCopiadoId(null), 2500);
   }
 
+  const totalGeral = documentos.length + anexos.length;
+
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h3 className="text-base font-bold text-fg">Documentos Oficiais & Atestados</h3>
+          <h3 className="text-base font-extrabold text-fg sm:text-lg">Prontuário de Documentos & Laudos</h3>
           <p className="text-xs text-muted">
-            Emita declarações, atestados e relatórios em PDF timbrado com validação digital (Resolução CFP nº 06/2019).
+            Emita declarações/atestados em papel timbrado ou anexe PDFs externos (exames, relatórios médicos e pareceres).
           </p>
         </div>
-        {!mostrandoForm && (
+
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".pdf,.jpg,.jpeg,.png,.doc,.docx,.xls,.xlsx,.txt"
+            onChange={handleUploadArquivo}
+            className="hidden"
+          />
+
           <button
             type="button"
-            onClick={() => setMostrandoForm(true)}
-            className="flex items-center gap-2 rounded-xl bg-accent px-4 py-2 text-xs font-bold text-white shadow-sm hover:opacity-90 transition cursor-pointer"
+            onClick={() => fileInputRef.current?.click()}
+            disabled={enviandoAnexo}
+            className="flex items-center gap-2 rounded-xl border border-border bg-card px-4 py-2.5 text-xs font-bold text-fg hover:border-accent hover:text-accent shadow-sm transition cursor-pointer disabled:opacity-60"
           >
-            <Plus className="size-4" />
-            Novo Documento Oficial
+            <Upload className="size-4" />
+            {enviandoAnexo ? "Enviando arquivo..." : "Anexar PDF / Exame Externo"}
           </button>
-        )}
+
+          {!mostrandoForm && (
+            <button
+              type="button"
+              onClick={() => setMostrandoForm(true)}
+              className="flex items-center gap-2 rounded-xl bg-accent px-4 py-2.5 text-xs font-bold text-white shadow-sm hover:opacity-90 transition cursor-pointer"
+            >
+              <Plus className="size-4" />
+              Novo Documento Oficial
+            </button>
+          )}
+        </div>
       </div>
 
+      {erroAnexo && (
+        <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-600 dark:border-red-900/50 dark:bg-red-950/40 dark:text-red-400">
+          {erroAnexo}
+        </div>
+      )}
+
+      {/* Formulário de Emissão de Documento */}
       {mostrandoForm && (
         <form onSubmit={handleEmitir} className="rounded-2xl border border-border bg-card p-5 space-y-4 shadow-sm animate-aparecer">
           <div className="flex items-center justify-between border-b border-border pb-3">
             <h4 className="text-sm font-bold text-fg flex items-center gap-2">
               <Award className="size-4 text-accent" />
-              Emitir Novo Documento Clínico
+              Emitir Novo Documento Clínico Oficial
             </h4>
             <button type="button" onClick={() => setMostrandoForm(false)} className="text-xs text-muted hover:text-fg">
               Cancelar
@@ -214,67 +339,152 @@ export function DocumentosTab({
         </form>
       )}
 
-      {documentos.length === 0 ? (
+      {/* Filtros de Visualização */}
+      <div className="flex gap-2 border-b border-border pb-2 text-xs font-bold">
+        <button
+          type="button"
+          onClick={() => setAbaFiltro("todos")}
+          className={`px-3 py-1.5 rounded-lg transition-colors ${
+            abaFiltro === "todos" ? "bg-accent text-white" : "text-muted hover:text-fg"
+          }`}
+        >
+          Todos ({totalGeral})
+        </button>
+        <button
+          type="button"
+          onClick={() => setAbaFiltro("emitidos")}
+          className={`px-3 py-1.5 rounded-lg transition-colors ${
+            abaFiltro === "emitidos" ? "bg-accent text-white" : "text-muted hover:text-fg"
+          }`}
+        >
+          Emitidos no Consultório ({documentos.length})
+        </button>
+        <button
+          type="button"
+          onClick={() => setAbaFiltro("anexos")}
+          className={`px-3 py-1.5 rounded-lg transition-colors ${
+            abaFiltro === "anexos" ? "bg-accent text-white" : "text-muted hover:text-fg"
+          }`}
+        >
+          Anexos & Exames Externos ({anexos.length})
+        </button>
+      </div>
+
+      {totalGeral === 0 ? (
         <div className="rounded-2xl border border-dashed border-border p-8 text-center">
           <Award className="mx-auto size-8 text-muted mb-2 opacity-50" />
-          <p className="text-sm font-semibold text-fg">Nenhum documento emitido para este paciente</p>
+          <p className="text-sm font-semibold text-fg">Nenhum documento ou exame registrado para este paciente</p>
           <p className="text-xs text-muted mt-1">
-            Clique em "Novo Documento Oficial" para gerar declarações, atestados ou relatórios em PDF.
+            Você pode emitir novos atestados e declarações ou anexar laudos e exames externos em PDF.
           </p>
         </div>
       ) : (
         <div className="space-y-3">
-          {documentos.map((doc) => (
-            <div
-              key={doc.id}
-              className="rounded-2xl border border-border bg-card p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-sm hover:border-accent/40 transition"
-            >
-              <div className="space-y-1">
-                <div className="flex items-center gap-2">
-                  <span className="rounded-lg bg-accent/10 px-2.5 py-0.5 text-[11px] font-bold text-accent">
-                    {new Date(doc.data_emissao + "T12:00:00").toLocaleDateString("pt-BR")}
-                  </span>
-                  <h4 className="text-xs font-bold text-fg">{doc.titulo}</h4>
+          {/* Documentos Emitidos */}
+          {(abaFiltro === "todos" || abaFiltro === "emitidos") &&
+            documentos.map((doc) => (
+              <div
+                key={`doc-${doc.id}`}
+                className="rounded-2xl border border-border bg-card p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-sm hover:border-accent/40 transition"
+              >
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="rounded-lg bg-accent/10 px-2.5 py-0.5 text-[11px] font-bold text-accent">
+                      {new Date(doc.data_emissao + "T12:00:00").toLocaleDateString("pt-BR")}
+                    </span>
+                    <span className="rounded-lg bg-emerald-500/10 px-2 py-0.5 text-[10.5px] font-bold text-emerald-600">
+                      Emitido no Sistema
+                    </span>
+                    <h4 className="text-xs font-bold text-fg">{doc.titulo}</h4>
+                  </div>
+                  <div className="flex items-center gap-2 text-[11px] text-muted">
+                    <ShieldCheck className="size-3.5 text-accent" />
+                    <span>
+                      Código de Autenticação: <span className="font-mono text-fg">{doc.token_validacao.slice(0, 10)}...</span>
+                    </span>
+                  </div>
                 </div>
-                <div className="flex items-center gap-2 text-[11px] text-muted">
-                  <ShieldCheck className="size-3.5 text-accent" />
-                  <span>Código de Autenticação: <span className="font-mono text-fg">{doc.token_validacao.slice(0, 10)}...</span></span>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => copiarLinkValidacao(doc.token_validacao, doc.id)}
+                    className="flex items-center gap-1.5 rounded-xl border border-border bg-background px-3 py-1.5 text-xs font-semibold text-fg hover:bg-sidebar transition cursor-pointer"
+                    title="Copiar link de autenticidade para o paciente ou terceiro conferir"
+                  >
+                    {copiadoId === doc.id ? (
+                      <>
+                        <Check className="size-3.5 text-green-600" />
+                        <span className="text-green-600">Copiado!</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="size-3.5 text-muted" />
+                        <span>Link Validação</span>
+                      </>
+                    )}
+                  </button>
+
+                  <a
+                    href={`/documentos/${doc.id}/imprimir`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="flex items-center gap-1.5 rounded-xl bg-accent px-3 py-1.5 text-xs font-bold text-white shadow-sm hover:opacity-90 transition cursor-pointer"
+                    title="Abrir folha timbrada oficial pronta para impressão ou salvar em PDF"
+                  >
+                    <Printer className="size-3.5" />
+                    <span>Imprimir / PDF</span>
+                  </a>
                 </div>
               </div>
+            ))}
 
-              <div className="flex items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => copiarLinkValidacao(doc.token_validacao, doc.id)}
-                  className="flex items-center gap-1.5 rounded-xl border border-border bg-background px-3 py-1.5 text-xs font-semibold text-fg hover:bg-sidebar transition cursor-pointer"
-                  title="Copiar link de autenticidade para o paciente ou terceiro conferir"
-                >
-                  {copiadoId === doc.id ? (
-                    <>
-                      <Check className="size-3.5 text-green-600" />
-                      <span className="text-green-600">Copiado!</span>
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="size-3.5 text-muted" />
-                      <span>Link Validação</span>
-                    </>
-                  )}
-                </button>
+          {/* Anexos Externos */}
+          {(abaFiltro === "todos" || abaFiltro === "anexos") &&
+            anexos.map((anexo) => (
+              <div
+                key={`anexo-${anexo.id}`}
+                className="rounded-2xl border border-border bg-card p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-sm hover:border-accent/40 transition"
+              >
+                <div className="space-y-1 min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="rounded-lg bg-accent-soft px-2.5 py-0.5 text-[11px] font-bold text-accent-dark">
+                      {formatDataHoraBrasilia(anexo.criado_em)}
+                    </span>
+                    <span className="rounded-lg bg-blue-500/10 px-2 py-0.5 text-[10.5px] font-bold text-blue-600">
+                      Anexo Externo
+                    </span>
+                    <h4 className="text-xs font-bold text-fg truncate">{anexo.nome}</h4>
+                  </div>
+                  <div className="flex items-center gap-2 text-[11px] text-muted">
+                    <Paperclip className="size-3.5 text-muted" />
+                    <span>{anexo.tamanho_bytes ? formatBytes(anexo.tamanho_bytes) : "Documento Anexo"}</span>
+                  </div>
+                </div>
 
-                <a
-                  href={`/documentos/${doc.id}/imprimir`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="flex items-center gap-1.5 rounded-xl bg-accent px-3 py-1.5 text-xs font-bold text-white shadow-sm hover:opacity-90 transition cursor-pointer"
-                  title="Abrir folha timbrada oficial pronta para impressão ou salvar em PDF"
-                >
-                  <Printer className="size-3.5" />
-                  <span>Imprimir / PDF</span>
-                </a>
+                <div className="flex items-center gap-2 shrink-0">
+                  <a
+                    href={anexo.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="flex items-center gap-1.5 rounded-xl border border-border bg-background px-3 py-1.5 text-xs font-semibold text-fg hover:border-accent hover:text-accent transition cursor-pointer"
+                    title="Visualizar ou baixar arquivo"
+                  >
+                    <Download className="size-3.5" />
+                    <span>Abrir / Baixar</span>
+                  </a>
+
+                  <button
+                    type="button"
+                    onClick={() => handleExcluirAnexo(anexo)}
+                    className="p-1.5 rounded-xl border border-border text-muted hover:text-red-600 hover:border-red-300 transition cursor-pointer"
+                    title="Excluir anexo"
+                  >
+                    <Trash2 className="size-3.5" />
+                  </button>
+                </div>
               </div>
-            </div>
-          ))}
+            ))}
         </div>
       )}
     </div>

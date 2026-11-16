@@ -3,6 +3,7 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 :root {
+  --font-sans-app: var(--font-inter);
   --color-accent: #27272a;
   --color-accent-dark: #000000;
   --color-accent-soft: #f2f2f3;
@@ -50,6 +51,56 @@
   --chart-magenta: #d55181;
 }
 
+/* Tema da landing (paleta "verde-azulado calmo"). Vale onde houver data-tema="landing":
+   no <html> em dev (NEXT_PUBLIC_TEMA=landing) ou no layout do painel quando o
+   profissional tem tema = 'landing' no banco. Quem não tem (Jamilly) segue no clássico. */
+[data-tema="landing"] {
+  --color-accent: #2f6f73;
+  --color-accent-dark: #1d4e52;
+  --color-accent-soft: #e6f0ee;
+  --color-bg: #f4f8f7;
+  --color-bg-grad-start: #f7fbfa;
+  --color-bg-grad-end: #e9f2f0;
+  --color-card: #ffffff;
+  --color-sidebar: #ffffff;
+  --color-fg: #1f2d33;
+  --color-muted: #4b5b61;
+  --color-border: #cfe3df;
+  --color-shadow: rgba(29, 78, 82, 0.1);
+  --font-sans-app: var(--font-jakarta);
+}
+
+html[data-tema="landing"].dark,
+.dark [data-tema="landing"] {
+  --color-accent: #3f8a8e;
+  --color-accent-dark: #cfe3df;
+  --color-accent-soft: #1a3133;
+  --color-bg: #0e1a1b;
+  --color-bg-grad-start: #10201f;
+  --color-bg-grad-end: #0a1414;
+  --color-card: #142425;
+  --color-sidebar: #10201f;
+  --color-fg: #e8f1f0;
+  --color-muted: #93a7aa;
+  --color-border: #23393b;
+  --color-shadow: rgba(0, 0, 0, 0.6);
+}
+
+/* O painel é um div dentro do body: precisa repintar fundo, cor e fonte ele mesmo. */
+div[data-tema="landing"] {
+  background: linear-gradient(160deg, var(--color-bg-grad-start) 0%, var(--color-bg-grad-end) 100%);
+  color: var(--color-fg);
+  font-family: var(--font-sans-app), sans-serif;
+}
+
+/* Número em cima de toda barra dos gráficos só no tema landing; no clássico, só na maior. */
+.rotulo-barra-extra {
+  display: none;
+}
+[data-tema="landing"] .rotulo-barra-extra {
+  display: inline;
+}
+
 @theme inline {
   --color-accent: var(--color-accent);
   --color-accent-dark: var(--color-accent-dark);
@@ -62,11 +113,129 @@
   --color-border: var(--color-border);
   --color-gold: var(--color-gold);
   --color-gold-soft: var(--color-gold-soft);
-  --font-sans: var(--font-inter);
+  --font-sans: var(--font-sans-app);
 }
 
 body {
   background: linear-gradient(160deg, var(--color-bg-grad-start) 0%, var(--color-bg-grad-end) 100%);
   color: var(--color-fg);
   font-family: var(--font-sans), sans-serif;
+}
+
+/* ---------------------------------------------------------------------------
+   Base de celular. Regras fora de @layer de propósito: assim elas ganham das
+   utilities do Tailwind sem precisar de !important. Cada uma conserta um
+   comportamento que só aparece no aparelho de verdade, não no navegador do PC.
+   --------------------------------------------------------------------------- */
+
+html {
+  /* 1. Sem o flash cinza do iOS/Android em cima de tudo que é tocável. */
+  -webkit-tap-highlight-color: transparent;
+  /* 2. Sem inflar fonte quando o celular vira pra paisagem. */
+  -webkit-text-size-adjust: 100%;
+  /* 3. Sem "puxar pra atualizar" nem repique da página inteira: isso aqui é app. */
+  overscroll-behavior-y: none;
+}
+
+/* 4. Abaixo de 16px o Safari dá zoom sozinho quando o campo recebe foco — e não
+      desfaz. Em tela de toque todo campo vai pra 16px; no desktop fica como está. */
+@media (pointer: coarse) {
+  input,
+  textarea,
+  select {
+    font-size: 16px;
+  }
+}
+
+/* 5. Mata o atraso de ~300ms do duplo-toque e o long-press selecionando o texto
+      do botão. Texto de conteúdo continua selecionável (nunca no body). */
+button,
+a,
+[role="button"],
+summary,
+label {
+  touch-action: manipulation;
+}
+
+button,
+[role="button"] {
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+/* 6. Rolagem interna (tabela, lista, modal) não arrasta a página atrás. */
+.rolagem-contida {
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* 7. Respiro pra barra de gestos / notch (vale 0px onde não existe). */
+.pb-seguro {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.pt-seguro {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+/* 8. Folha que sobe do rodapé (menu mobile, modais). O projeto usava classes
+      "animate-in"/"zoom-in-95" sem nenhum plugin ou @keyframes por trás — não
+      tinham efeito nenhum. Aqui sim: a folha sobe e o fundo escurece de fato. */
+@keyframes folha-subir {
+  from {
+    transform: translateY(100%);
+  }
+  to {
+    transform: translateY(0);
+  }
+}
+
+@keyframes fundo-aparecer {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.animar-folha {
+  animation: folha-subir 220ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+.animar-fundo {
+  animation: fundo-aparecer 200ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animar-folha,
+  .animar-fundo {
+    animation: none;
+  }
+}
+
+/* 9. "animate-aparecer" já era usada em meia dúzia de componentes (seções que
+      expandem, formulários que entram) pra marcar "isso acabou de aparecer" —
+      só que, de novo, sem @keyframes nenhum por trás. Essa aqui faz o efeito
+      de verdade: sobe 6px e entra com fade, mesma lógica da folha de baixo. */
+@keyframes aparecer {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-aparecer {
+  animation: aparecer 180ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-aparecer {
+    animation: none;
+  }
 }

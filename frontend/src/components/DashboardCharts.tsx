@@ -88,9 +88,12 @@ function ColumnChart({
                     {formatTip ? formatTip(d) : `${d.label}: ${d.value}`}
                   </div>
                 )}
-                {isMax && (
+                {/* Clássico: número só na maior barra. Tema landing: em todas (ver .rotulo-barra-extra). */}
+                {d.value > 0 && (
                   <span
-                    className="absolute left-1/2 -translate-x-1/2 whitespace-nowrap text-[11.5px] font-bold text-fg"
+                    className={`absolute left-1/2 -translate-x-1/2 whitespace-nowrap text-[11.5px] font-bold ${
+                      isMax ? "text-fg" : "rotulo-barra-extra text-muted"
+                    }`}
                     style={{ bottom: barPx + 4 }}
                   >
                     {d.value}
@@ -200,7 +203,9 @@ function PeriodoFiltro({
   disabled: boolean;
 }) {
   return (
-    <div className="mb-5 flex items-center gap-1 rounded-full border border-border bg-card p-1 shadow-[0_8px_24px_var(--color-shadow)]">
+    // No celular os 4 períodos dividem a largura em partes iguais; no desktop
+    // continua um grupinho compacto alinhado à esquerda.
+    <div className="mb-5 grid grid-cols-4 gap-1 rounded-full border border-border bg-card p-1 shadow-[0_8px_24px_var(--color-shadow)] sm:inline-flex sm:items-center">
       {PERIODOS.map((p) => {
         const ativo = p.dias === periodo;
         return (
@@ -209,10 +214,11 @@ function PeriodoFiltro({
             type="button"
             disabled={disabled}
             onClick={() => onChange(p.dias)}
+            // min-h-10: esses chips tinham 31px de altura, pequeno pro dedo.
             className={
               ativo
-                ? "rounded-full bg-accent px-3.5 py-1.5 text-[12.5px] font-bold text-white"
-                : "rounded-full px-3.5 py-1.5 text-[12.5px] font-semibold text-muted transition-colors hover:bg-border/40 disabled:opacity-60"
+                ? "flex min-h-10 items-center justify-center rounded-full bg-accent px-3 text-[12.5px] font-bold text-white sm:px-4"
+                : "flex min-h-10 items-center justify-center rounded-full px-3 text-[12.5px] font-semibold text-muted transition-colors active:bg-border/40 disabled:opacity-60 sm:px-4 md:hover:bg-border/40"
             }
           >
             {p.label}

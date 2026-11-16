@@ -10,3 +10,4 @@ resend
 httpx
 caldav
 python-multipart
+openai

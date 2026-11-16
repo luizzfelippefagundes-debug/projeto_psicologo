@@ -51,6 +51,29 @@ async def verificar_e_enviar_lembretes() -> None:
                 modalidade=sessao["modalidade"],
                 link_teleconsulta=sessao["link_teleconsulta"],
             )
+
+            # Lembrete Interativo Anti-Falta via WhatsApp
+            if sessao["whatsapp_instance"] and sessao["paciente_telefone"]:
+                primeiro_nome = sessao["paciente_nome"].split(" ")[0]
+                hora_str = sessao["data_hora"].strftime("%H:%M")
+                data_str = sessao["data_hora"].strftime("%d/%m")
+                local_info = "online" if sessao["modalidade"] == "teleconsulta" else f"no consultório ({sessao['local_nome']})"
+                msg_whatsapp = (
+                    f"Olá, {primeiro_nome}! Passando para lembrar da sua sessão de psicologia com {sessao['profissional_nome']} "
+                    f"marcada para dia {data_str} às {hora_str} ({local_info}).\n\n"
+                    f"Por favor, confirme se você comparecerá:\n"
+                    f"1 - Sim, confirmo minha presença\n"
+                    f"2 - Preciso remarcar para outro dia"
+                )
+                try:
+                    await evolution.enviar_mensagem_proativa(
+                        sessao["whatsapp_instance"],
+                        sessao["paciente_telefone"],
+                        msg_whatsapp,
+                    )
+                except Exception:
+                    logger.exception("Falha ao enviar lembrete anti-falta via WhatsApp pra sessão %s", sessao["id"])
+
             await anamnese.enviar_anamnese(
                 paciente_id=sessao["paciente_id"],
                 paciente_email=sessao["paciente_email"],

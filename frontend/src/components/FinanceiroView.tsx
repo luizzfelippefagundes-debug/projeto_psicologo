@@ -197,18 +197,21 @@ export function FinanceiroView({ resumoInicial }: Props) {
       {/* Barra de Navegação de Abas e Busca */}
       <div className="rounded-2xl border border-border bg-card p-4 shadow-[0_8px_24px_var(--color-shadow)]">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-          {/* Botões de Aba */}
-          <div className="flex items-center gap-2 rounded-xl bg-sidebar p-1 border border-border">
+          {/* Botões de Aba — grid de 2 colunas iguais no celular (antes eram dois
+              botões largos lado a lado e o segundo quebrava em duas linhas), e os
+              rótulos encurtam abaixo de sm pra caber sem quebrar. */}
+          <div className="grid shrink-0 grid-cols-2 gap-1.5 rounded-xl border border-border bg-sidebar p-1 sm:inline-flex sm:gap-2">
             <button
               onClick={() => setAbaAtiva("recibos")}
-              className={`flex items-center gap-2 rounded-lg px-4 py-2 text-[13.5px] font-bold transition-all ${
+              className={`flex min-h-11 items-center justify-center gap-1.5 rounded-lg px-3 text-[13.5px] font-bold transition-all sm:px-4 ${
                 abaAtiva === "recibos"
                   ? "bg-card text-fg shadow-sm"
-                  : "text-muted hover:text-fg"
+                  : "text-muted md:hover:text-fg"
               }`}
             >
-              <Receipt className="h-4 w-4" />
-              <span>Recibos Emitidos</span>
+              <Receipt className="h-4 w-4 shrink-0" />
+              <span className="sm:hidden">Recibos</span>
+              <span className="hidden sm:inline">Recibos Emitidos</span>
               <span className="rounded-full bg-border px-2 py-0.5 text-[11px] font-bold text-fg">
                 {resumo.recibos.length}
               </span>
@@ -216,14 +219,15 @@ export function FinanceiroView({ resumoInicial }: Props) {
 
             <button
               onClick={() => setAbaAtiva("pendentes")}
-              className={`flex items-center gap-2 rounded-lg px-4 py-2 text-[13.5px] font-bold transition-all ${
+              className={`flex min-h-11 items-center justify-center gap-1.5 rounded-lg px-3 text-[13.5px] font-bold transition-all sm:px-4 ${
                 abaAtiva === "pendentes"
                   ? "bg-card text-fg shadow-sm"
-                  : "text-muted hover:text-fg"
+                  : "text-muted md:hover:text-fg"
               }`}
             >
-              <Clock className="h-4 w-4 text-amber-500" />
-              <span>A Receber (Baixa)</span>
+              <Clock className="h-4 w-4 shrink-0 text-amber-500" />
+              <span className="sm:hidden">A receber</span>
+              <span className="hidden sm:inline">A Receber (Baixa)</span>
               {resumo.sessoes_pendentes.length > 0 && (
                 <span className="rounded-full bg-amber-500/20 px-2 py-0.5 text-[11px] font-bold text-amber-400">
                   {resumo.sessoes_pendentes.length}
@@ -239,15 +243,19 @@ export function FinanceiroView({ resumoInicial }: Props) {
               type="text"
               value={busca}
               onChange={(e) => setBusca(e.target.value)}
-              placeholder={abaAtiva === "recibos" ? "Buscar por recibo, paciente ou CPF..." : "Buscar por paciente..."}
-              className="w-full rounded-xl border border-border bg-sidebar pl-9 pr-3 py-2 text-[13.5px] text-fg placeholder:text-muted focus:border-accent focus:outline-none"
+              placeholder={abaAtiva === "recibos" ? "Buscar recibo, paciente ou CPF" : "Buscar por paciente"}
+              enterKeyHint="search"
+              autoCapitalize="none"
+              autoCorrect="off"
+              className="min-h-11 w-full rounded-xl border border-border bg-sidebar py-2 pl-9 pr-11 text-[13.5px] text-fg placeholder:text-muted focus:border-accent focus:outline-none"
             />
             {busca && (
               <button
                 onClick={() => setBusca("")}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-muted hover:text-fg"
+                aria-label="Limpar busca"
+                className="absolute right-0 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center text-muted md:hover:text-fg"
               >
-                <X className="h-3.5 w-3.5" />
+                <X className="h-4 w-4" />
               </button>
             )}
           </div>
@@ -283,7 +291,84 @@ export function FinanceiroView({ resumoInicial }: Props) {
               </Link>
             </div>
           ) : (
-            <div className="overflow-x-auto">
+            <>
+            {/* CELULAR: um cartão por recibo. A tabela de 7 colunas tinha 739px de
+                largura numa tela de 301px — virava rolagem lateral e metade das
+                informações (valor, ações) ficava escondida fora da tela. */}
+            <ul className="flex flex-col gap-3 md:hidden">
+              {recibosFiltrados.map((recibo) => (
+                <li
+                  key={recibo.id}
+                  className="flex flex-col gap-3 rounded-xl border border-border bg-sidebar/40 p-4"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="truncate text-[15px] font-bold text-fg">
+                        {recibo.paciente_nome || "Paciente"}
+                      </div>
+                      {recibo.paciente_cpf && (
+                        <div className="font-mono text-[12px] text-muted">
+                          CPF {recibo.paciente_cpf}
+                        </div>
+                      )}
+                    </div>
+                    <div className="shrink-0 text-right text-[17px] font-extrabold text-emerald-500">
+                      R${" "}
+                      {Number(recibo.valor).toLocaleString("pt-BR", {
+                        minimumFractionDigits: 2,
+                        maximumFractionDigits: 2,
+                      })}
+                    </div>
+                  </div>
+
+                  <dl className="grid grid-cols-2 gap-x-3 gap-y-2 text-[12.5px]">
+                    <div>
+                      <dt className="text-muted">Recibo</dt>
+                      <dd className="font-mono font-bold text-fg">{recibo.numero_recibo}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-muted">Competência</dt>
+                      <dd className="font-semibold text-fg">{recibo.mes_referencia}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-muted">Emissão</dt>
+                      <dd className="font-semibold text-fg">
+                        {formatDataBrasilia(recibo.data_emissao)}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-muted">Pagamento</dt>
+                      <dd className="font-semibold text-fg">{recibo.forma_pagamento}</dd>
+                    </div>
+                  </dl>
+
+                  <div className="flex gap-2">
+                    <a
+                      href={`/recibos/${recibo.id}/imprimir`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-xl border border-border bg-card px-3 text-[13px] font-bold text-fg active:bg-sidebar"
+                    >
+                      <Printer className="h-4 w-4 text-accent" />
+                      <span>Imprimir / PDF</span>
+                    </a>
+                    <button
+                      onClick={() => copiarLinkValidacao(recibo.token_validacao)}
+                      aria-label="Copiar link de validação"
+                      className="flex min-h-11 w-12 shrink-0 items-center justify-center rounded-xl border border-border bg-card text-muted active:bg-sidebar"
+                    >
+                      {linkCopiadoToken === recibo.token_validacao ? (
+                        <Check className="h-4 w-4 text-emerald-500" />
+                      ) : (
+                        <Copy className="h-4 w-4" />
+                      )}
+                    </button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+
+            <div className="rolagem-contida hidden overflow-x-auto md:block">
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="border-b border-border text-[12px] font-bold uppercase tracking-wider text-muted">
@@ -372,6 +457,7 @@ export function FinanceiroView({ resumoInicial }: Props) {
                 </tbody>
               </table>
             </div>
+            </>
           )}
         </div>
       )}
@@ -397,7 +483,71 @@ export function FinanceiroView({ resumoInicial }: Props) {
               </p>
             </div>
           ) : (
-            <div className="overflow-x-auto">
+            <>
+            {/* CELULAR: cartões em vez de tabela de 6 colunas. O botão "Confirmar
+                Pago", que é a ação principal da tela, ficava fora da área visível. */}
+            <ul className="flex flex-col gap-3 md:hidden">
+              {pendentesFiltradas.map((sessao) => (
+                <li
+                  key={sessao.id}
+                  className="flex flex-col gap-3 rounded-xl border border-border bg-sidebar/40 p-4"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <Link
+                        href={`/pacientes/${sessao.paciente_id}?aba=recibos`}
+                        // -my-2/py-2: dá altura de toque ao nome sem abrir buraco no cartão
+                        className="-my-2 flex items-center gap-1.5 py-2 text-[15px] font-bold text-fg"
+                      >
+                        <span className="truncate">{sessao.paciente_nome}</span>
+                        <ExternalLink className="h-3.5 w-3.5 shrink-0 text-muted" />
+                      </Link>
+                      {sessao.paciente_telefone && (
+                        <div className="text-[12.5px] text-muted">{sessao.paciente_telefone}</div>
+                      )}
+                    </div>
+                    <div className="shrink-0 text-right text-[17px] font-extrabold text-fg">
+                      R${" "}
+                      {Number(sessao.valor_cobrado || 200).toLocaleString("pt-BR", {
+                        minimumFractionDigits: 2,
+                        maximumFractionDigits: 2,
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 text-[12.5px] text-muted">
+                    <span className="font-semibold text-fg">
+                      {formatDataBrasilia(sessao.data_hora)} às {formatHoraBrasilia(sessao.data_hora)}
+                    </span>
+                    <span aria-hidden>·</span>
+                    <span className="capitalize">{sessao.modalidade || "Presencial"}</span>
+                    <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/20 bg-amber-500/10 px-2 py-0.5 text-[11px] font-bold text-amber-500">
+                      <Clock className="h-3 w-3" />
+                      Pendente
+                    </span>
+                  </div>
+
+                  <div className="flex gap-2">
+                    <button
+                      onClick={() => abrirModalBaixa(sessao)}
+                      className="flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 text-[13.5px] font-bold text-white active:bg-emerald-700"
+                    >
+                      <Check className="h-4 w-4" />
+                      <span>Confirmar Pago</span>
+                    </button>
+                    <Link
+                      href={`/pacientes/${sessao.paciente_id}?aba=recibos`}
+                      className="flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-border bg-card px-3 text-[13px] font-bold text-fg active:bg-sidebar"
+                    >
+                      <Receipt className="h-4 w-4 text-accent" />
+                      <span>Recibo</span>
+                    </Link>
+                  </div>
+                </li>
+              ))}
+            </ul>
+
+            <div className="rolagem-contida hidden overflow-x-auto md:block">
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="border-b border-border text-[12px] font-bold uppercase tracking-wider text-muted">
@@ -476,14 +626,17 @@ export function FinanceiroView({ resumoInicial }: Props) {
                 </tbody>
               </table>
             </div>
+            </>
           )}
         </div>
       )}
 
       {/* Modal Rápido de Confirmação de Baixa */}
       {sessaoParaBaixa && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-md rounded-2xl border border-border bg-card p-6 shadow-2xl animate-in fade-in zoom-in-95">
+        // No celular sobe do rodapé (items-end) e não passa de 85% da altura visível:
+        // com o teclado aberto o modal centralizado ficava cortado sem rolagem.
+        <div className="animar-fundo fixed inset-0 z-50 flex items-end justify-center bg-black/70 p-0 backdrop-blur-sm sm:items-center sm:p-4">
+          <div className="animar-folha rolagem-contida max-h-[85dvh] w-full max-w-md overflow-y-auto rounded-t-2xl border border-border bg-card p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] shadow-2xl sm:rounded-2xl sm:pb-6">
             <div className="flex items-center justify-between pb-4 border-b border-border">
               <div className="flex items-center gap-2">
                 <DollarSign className="h-5 w-5 text-emerald-400" />
@@ -491,9 +644,10 @@ export function FinanceiroView({ resumoInicial }: Props) {
               </div>
               <button
                 onClick={() => setSessaoParaBaixa(null)}
-                className="rounded-lg p-1 text-muted hover:text-fg hover:bg-sidebar transition-colors"
+                aria-label="Fechar"
+                className="-mr-2 flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-muted transition-colors active:bg-sidebar md:hover:bg-sidebar md:hover:text-fg"
               >
-                <X className="h-4 w-4" />
+                <X className="h-5 w-5" />
               </button>
             </div>
 
@@ -521,7 +675,8 @@ export function FinanceiroView({ resumoInicial }: Props) {
                     step="0.01"
                     value={valorBaixa}
                     onChange={(e) => setValorBaixa(e.target.value)}
-                    className="w-full rounded-xl border border-border bg-sidebar px-3 py-2 text-[14px] font-bold text-fg focus:border-accent focus:outline-none"
+                    inputMode="decimal"
+                    className="min-h-11 w-full rounded-xl border border-border bg-sidebar px-3 py-2 text-[14px] font-bold text-fg focus:border-accent focus:outline-none"
                   />
                 </div>
 
@@ -532,7 +687,7 @@ export function FinanceiroView({ resumoInicial }: Props) {
                   <select
                     value={formaPagamento}
                     onChange={(e) => setFormaPagamento(e.target.value)}
-                    className="w-full rounded-xl border border-border bg-sidebar px-3 py-2 text-[13.5px] text-fg focus:border-accent focus:outline-none"
+                    className="min-h-11 w-full rounded-xl border border-border bg-sidebar px-3 py-2 text-[13.5px] text-fg focus:border-accent focus:outline-none"
                   >
                     <option value="Pix">Pix</option>
                     <option value="Cartão de Crédito">Cartão de Crédito</option>
@@ -542,12 +697,14 @@ export function FinanceiroView({ resumoInicial }: Props) {
                   </select>
                 </div>
 
-                <div className="mt-2 flex items-center justify-end gap-3 pt-3 border-t border-border">
+                {/* No celular os dois botões ocupam a largura toda e a ação principal
+                    vem por último (perto do polegar); do sm pra cima volta ao canto. */}
+                <div className="mt-2 flex items-center gap-3 border-t border-border pt-3 sm:justify-end">
                   <button
                     type="button"
                     onClick={() => setSessaoParaBaixa(null)}
                     disabled={salvandoBaixa}
-                    className="rounded-xl px-4 py-2 text-[13.5px] font-semibold text-muted hover:text-fg transition-colors"
+                    className="min-h-11 flex-1 rounded-xl border border-border px-4 text-[14px] font-semibold text-muted transition-colors active:bg-sidebar sm:flex-none sm:border-0 md:hover:text-fg"
                   >
                     Cancelar
                   </button>
@@ -555,7 +712,7 @@ export function FinanceiroView({ resumoInicial }: Props) {
                     type="button"
                     onClick={handleConfirmarBaixa}
                     disabled={salvandoBaixa}
-                    className="rounded-xl bg-emerald-600 px-5 py-2 text-[13.5px] font-bold text-white transition-opacity hover:opacity-90 disabled:opacity-50"
+                    className="min-h-11 flex-1 rounded-xl bg-emerald-600 px-5 text-[14px] font-bold text-white transition-opacity hover:opacity-90 disabled:opacity-50 sm:flex-none"
                   >
                     {salvandoBaixa ? "Confirmando..." : "Confirmar Baixa"}
                   </button>

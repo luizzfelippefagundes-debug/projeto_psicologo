@@ -1,0 +1,20 @@
+services:
+  app:
+    build: .
+    container_name: noroeste-clinic-frontend
+    restart: always
+    ports:
+      - "127.0.0.1:3008:3000"
+    environment:
+      - NODE_ENV=production
+      - PORT=3000
+      - API_URL=http://noroeste-clinic-backend:8000
+      - NEXT_PUBLIC_API_URL=https://api.noroesteclinic.noroestesistemas.com.br
+    env_file:
+      - .env.local
+    networks:
+      - app_app-net
+
+networks:
+  app_app-net:
+    external: true

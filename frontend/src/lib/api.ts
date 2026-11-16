@@ -75,6 +75,7 @@ export type Profissional = {
   cpf_cnpj?: string | null;
   endereco_consultorio?: string | null;
   especialidade?: string | null;
+  tema?: "classico" | "landing";
 };
 
 export function getMe() {

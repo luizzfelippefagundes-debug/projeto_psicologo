@@ -1,9 +1,11 @@
+import json
 import logging
 import unicodedata
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
 import anthropic
 import asyncpg
+from openai import AsyncOpenAI
 
 from app import agendamento, anamnese, db, notificacoes, reservas
 from app.config import settings
@@ -684,6 +686,18 @@ TOOLS = [
     },
 ]
 
+TOOLS_OPENAI = [
+    {
+        "type": "function",
+        "function": {
+            "name": t["name"],
+            "description": t["description"],
+            "parameters": t["input_schema"],
+        },
+    }
+    for t in TOOLS
+]
+
 
 async def _executar_ferramenta(profissional_id: int, telefone_paciente: str, nome: str, entrada: dict) -> str:
     try:
@@ -779,10 +793,10 @@ async def _executar_ferramenta(profissional_id: int, telefone_paciente: str, nom
 async def processar_mensagem(
     profissional_id: int, telefone_paciente: str, mensagem: str, historico: list[dict]
 ) -> dict:
-    if not settings.anthropic_api_key:
+    if not settings.openai_api_key and not settings.anthropic_api_key:
         return {
             "resposta": (
-                "Bot ainda não está configurado (falta a chave da API da Anthropic). "
+                "Bot ainda não está configurado (falta a chave da API). "
                 "Assim que a chave for adicionada, o agendamento por function calling funciona de verdade."
             ),
             "acoes": [],
@@ -917,6 +931,7 @@ async def processar_mensagem(
         "for vaga ('oi', 'várias', 'sim'), pergunte com naturalidade a que ele se refere (ex: quais "
         "dúvidas ele tem). Dúvida sobre orientações do tratamento ou sobre a sessão não é com você: "
         "chame acolher_e_escalar com motivo fora_do_escopo pra avisar a profissional.\n"
+        "- RESPOSTA A LEMBRETE DE SESSÃO: se a última mensagem foi um lembrete de consulta e o paciente responder confirmando (ex: '1', 'confirmo', 'sim', 'vou', 'confirmado', 'ok'), responda cordialmente em uma frase confirmando que a presença dele está anotada e que a profissional o aguarda. Se ele responder '2' ou pedir para remarcar/cancelar, pergunte com gentileza qual outro dia e turno prefere ou informe que a profissional foi notificada para ajustar a agenda.\n"
         "- SEMPRE chame acolher_e_escalar imediatamente (sem tentar ajudar você mesmo) se o paciente "
         "relatar uma situação de crise ou pedir algo fora do escopo de agendamento (conselho "
         "clínico, diagnóstico, etc.).\n"
@@ -930,6 +945,17 @@ async def processar_mensagem(
             else ""
         )
     )
+
+    if settings.openai_api_key:
+        return await _processar_com_openai(
+            profissional=profissional,
+            profissional_id=profissional_id,
+            telefone_paciente=telefone_paciente,
+            mensagem=mensagem,
+            historico=historico,
+            system_prompt=system_prompt,
+            nomes_locais=nomes_locais,
+        )
 
     client = anthropic.AsyncAnthropic(api_key=settings.anthropic_api_key)
     messages = [{"role": m["role"], "content": m["content"]} for m in historico]
@@ -1004,3 +1030,109 @@ async def processar_mensagem(
         "resposta": "Desculpa, não consegui concluir agora — pode tentar reformular seu pedido?",
         "acoes": acoes,
     }
+
+
+async def _processar_com_openai(
+    profissional: dict,
+    profissional_id: int,
+    telefone_paciente: str,
+    mensagem: str,
+    historico: list[dict],
+    system_prompt: str,
+    nomes_locais: str,
+) -> dict:
+    client = AsyncOpenAI(api_key=settings.openai_api_key)
+    model = settings.openai_model or "gpt-4.1-mini"
+
+    messages: list[dict] = [{"role": "system", "content": system_prompt}]
+    for m in historico:
+        role = "assistant" if m.get("role") == "assistant" else "user"
+        messages.append({"role": role, "content": m.get("content", "")})
+    messages.append({"role": "user", "content": mensagem})
+    acoes: list[str] = []
+
+    local_detectado = _detectar_local_na_mensagem(mensagem, nomes_locais)
+    if local_detectado:
+        try:
+            resultado_horarios = await _executar_ferramenta(
+                profissional_id, telefone_paciente, "buscar_proximos_horarios",
+                {"local_nome": local_detectado}
+            )
+            tool_id = "auto_call_horarios_1"
+            messages.append({
+                "role": "assistant",
+                "content": None,
+                "tool_calls": [{
+                    "id": tool_id,
+                    "type": "function",
+                    "function": {
+                        "name": "buscar_proximos_horarios",
+                        "arguments": json.dumps({"local_nome": local_detectado}),
+                    },
+                }],
+            })
+            messages.append({
+                "role": "tool",
+                "tool_call_id": tool_id,
+                "content": str(resultado_horarios),
+            })
+        except Exception:
+            pass
+
+    for _ in range(MAX_RODADAS_FERRAMENTA):
+        try:
+            resposta = await client.chat.completions.create(
+                model=model,
+                messages=messages,
+                tools=TOOLS_OPENAI,
+                temperature=0.2,
+                max_tokens=MAX_TOKENS_RESPOSTA,
+            )
+        except Exception as e:
+            logger.exception("Erro na chamada OpenAI: %s", e)
+            return {"resposta": MENSAGEM_ERRO_IA, "acoes": acoes}
+
+        msg = resposta.choices[0].message
+        if not msg.tool_calls:
+            texto = msg.content or ""
+            if _alega_confirmacao_sem_ter_agendado(texto, acoes):
+                logger.warning(
+                    "Bot tentou confirmar agendamento sem chamar criar_agendamento (telefone=%s): %s",
+                    telefone_paciente, texto,
+                )
+                return {"resposta": MENSAGEM_CONFIRMACAO_SEM_AGENDAMENTO, "acoes": acoes}
+            return {"resposta": texto, "acoes": acoes}
+
+        msg_dict = msg.model_dump(exclude_unset=True)
+        messages.append(msg_dict)
+
+        for tc in msg.tool_calls:
+            args = {}
+            if tc.function.arguments:
+                try:
+                    args = json.loads(tc.function.arguments)
+                except Exception:
+                    args = {}
+            resultado = await _executar_ferramenta(
+                profissional_id, telefone_paciente, tc.function.name, args
+            )
+            if tc.function.name == "acolher_e_escalar" and resultado == "ESCALADO":
+                acoes.append(f"Escalado para a profissional (motivo: {args.get('motivo')})")
+                return {
+                    "resposta": MENSAGEM_ACOLHIMENTO.format(profissional=profissional["nome"]),
+                    "acoes": acoes,
+                }
+            if tc.function.name in ("criar_agendamento", "segurar_horario", "confirmar_horario_reservado") \
+                    and not str(resultado).startswith("Erro:"):
+                acoes.append(str(resultado))
+            messages.append({
+                "role": "tool",
+                "tool_call_id": tc.id,
+                "content": str(resultado),
+            })
+
+    return {
+        "resposta": "Desculpe, não consegui concluir o agendamento agora. Pode tentar reformular?",
+        "acoes": acoes,
+    }
+

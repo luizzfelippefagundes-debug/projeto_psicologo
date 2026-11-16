@@ -858,7 +858,7 @@ async def me(profissional_id: int = Depends(auth.get_current_profissional_id)):
     async with db.pool.acquire() as conn:
         row = await conn.fetchrow(
             "SELECT id, nome, email, slug, plaud_webhook_token, valor_consulta, nome_secretaria, "
-            "crp, cpf_cnpj, endereco_consultorio, especialidade "
+            "crp, cpf_cnpj, endereco_consultorio, especialidade, tema "
             "FROM profissionais WHERE id = $1",
             profissional_id,
         )
@@ -1317,6 +1317,84 @@ async def listar_sessoes_periodo(
     return [dict(row) for row in rows]
 
 
+class GerarProntuarioBody(BaseModel):
+    texto: str
+    paciente_id: int | None = None
+
+
+@app.post("/ia/gerar-prontuario")
+async def gerar_prontuario_ia(
+    body: GerarProntuarioBody,
+    profissional_id: int = Depends(auth.get_current_profissional_id),
+):
+    if not body.texto or not body.texto.strip():
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Informe o texto ou transcrição da sessão.",
+        )
+    nome_paciente = None
+    if body.paciente_id:
+        async with db.pool.acquire() as conn:
+            nome_paciente = await conn.fetchval(
+                "SELECT nome FROM pacientes WHERE id = $1 AND profissional_id = $2",
+                body.paciente_id, profissional_id
+            )
+    try:
+        resultado = await ia.gerar_prontuario_cfp(body.texto.strip(), nome_paciente)
+        return resultado
+    except Exception as e:
+        logger.exception("Erro ao gerar prontuário com IA: %s", e)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Não foi possível processar a evolução com IA no momento: {e}",
+        )
+
+
+class GerarLaudoModeloBody(BaseModel):
+    texto: str
+    modelo_laudo: str
+    paciente_id: int | None = None
+
+
+@app.post("/ia/gerar-laudo-modelo")
+async def rota_gerar_laudo_modelo_ia(
+    body: GerarLaudoModeloBody,
+    profissional_id: int = Depends(auth.get_current_profissional_id),
+):
+    if not body.texto or not body.texto.strip():
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Informe o conteúdo/resumo da sessão.",
+        )
+    if not body.modelo_laudo or not body.modelo_laudo.strip():
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Informe o modelo de laudo desejado.",
+        )
+    nome_paciente = None
+    if body.paciente_id:
+        async with db.pool.acquire() as conn:
+            nome_paciente = await conn.fetchval(
+                "SELECT nome FROM pacientes WHERE id = $1 AND profissional_id = $2",
+                body.paciente_id,
+                profissional_id,
+            )
+    try:
+        resultado = await ia.gerar_laudo_modelo_ia(
+            texto_sessao=body.texto.strip(),
+            modelo_laudo=body.modelo_laudo.strip(),
+            nome_paciente=nome_paciente,
+        )
+        return {"laudo_gerado": resultado}
+    except Exception as e:
+        logger.exception("Erro ao gerar laudo no modelo com IA: %s", e)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Não foi possível enquadrar o laudo com IA: {e}",
+        )
+
+
+
 class GravacaoManualBody(BaseModel):
     titulo: str | None = None
     transcricao: str | None = None
@@ -1737,6 +1815,61 @@ async def criar_sessao(body: SessaoBody, profissional_id: int = Depends(auth.get
             )
 
     return dict(row)
+
+
+@app.post("/sessoes/{sessao_id}/lembrete-anti-falta")
+async def enviar_lembrete_anti_falta(
+    sessao_id: int, profissional_id: int = Depends(auth.get_current_profissional_id)
+):
+    """Envia um lembrete interativo de confirmação de presença (anti-falta) via WhatsApp."""
+    async with db.pool.acquire() as conn:
+        info = await conn.fetchrow(
+            """
+            SELECT s.data_hora, s.modalidade, p.nome AS paciente_nome, p.telefone, l.nome AS local_nome,
+                   pr.nome AS profissional_nome, pr.whatsapp_instance
+            FROM sessoes s
+            JOIN pacientes p ON p.id = s.paciente_id
+            JOIN locais l ON l.id = s.local_id
+            JOIN profissionais pr ON pr.id = s.profissional_id
+            WHERE s.id = $1 AND s.profissional_id = $2
+            """,
+            sessao_id, profissional_id,
+        )
+    if info is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Sessão não encontrada")
+    if not info["whatsapp_instance"]:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="WhatsApp do bot não está conectado"
+        )
+    if not info["telefone"]:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Paciente não possui telefone cadastrado"
+        )
+
+    primeiro_nome = info["paciente_nome"].split(" ")[0]
+    dt_brasilia = info["data_hora"].astimezone(BRASILIA)
+    data_formatada = dt_brasilia.strftime("%d/%m")
+    hora_formatada = dt_brasilia.strftime("%H:%M")
+    modalidade_info = "online" if info["modalidade"] == "teleconsulta" else f"no consultório ({info['local_nome']})"
+
+    texto = (
+        f"Olá, {primeiro_nome}! Passando para lembrar da sua sessão de psicologia com {info['profissional_nome']} "
+        f"marcada para dia {data_formatada} às {hora_formatada} ({modalidade_info}).\n\n"
+        f"Por favor, confirme se você comparecerá:\n"
+        f"1 - Sim, confirmo minha presença\n"
+        f"2 - Preciso remarcar para outro dia"
+    )
+
+    try:
+        await evolution.enviar_mensagem_proativa(info["whatsapp_instance"], info["telefone"], texto)
+    except Exception:
+        logger.exception("Falha ao enviar lembrete anti-falta (sessao_id=%s)", sessao_id)
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="Não foi possível enviar o WhatsApp agora")
+
+    async with db.pool.acquire() as conn:
+        await conn.execute("UPDATE sessoes SET lembrete_enviado = true WHERE id = $1", sessao_id)
+
+    return {"status": "enviado"}
 
 
 @app.post("/sessoes/{sessao_id}/confirmar-por-whatsapp")
@@ -2269,6 +2402,10 @@ def _extrair_mensagem_whatsapp(
     if not isinstance(chave, dict) or not isinstance(mensagem_obj, dict):
         return None, None, False, None, push_name
 
+    # Se for mensagem de grupo identificada pela chave, ignora de imediato
+    if bool(chave.get("participant")) or dados.get("isGroup") is True:
+        return None, None, False, None, push_name
+
     remote_jid = chave.get("remoteJid")
     from_me = bool(chave.get("fromMe"))
     message_id = chave.get("id")
@@ -2296,10 +2433,16 @@ async def webhook_whatsapp(request: Request):
     if not instance or from_me or not remote_jid or not texto:
         return {"status": "ignorado"}
 
-    # Grupos, listas de transmissão, status e canais não são pacientes. Sem esse filtro o bot
-    # respondia a cada mensagem de grupo (visto em produção: ~400 chamadas pagas por dia vindas
-    # de 2 grupos de promoção em que o número estava).
-    if remote_jid.endswith(("@g.us", "@broadcast", "@newsletter")):
+    # Grupos, listas de transmissão, status e canais não são pacientes.
+    # No WhatsApp, TODA mensagem individual válida termina com @s.whatsapp.net (ou @c.us).
+    dados = payload.get("data") or {}
+    chave = dados.get("key") or {}
+    if (
+        dados.get("isGroup") is True
+        or bool(chave.get("participant"))
+        or bool(dados.get("participant"))
+        or not (remote_jid.endswith("@s.whatsapp.net") or remote_jid.endswith("@c.us"))
+    ):
         return {"status": "ignorado_nao_individual"}
 
     telefone_paciente = remote_jid.split("@")[0]

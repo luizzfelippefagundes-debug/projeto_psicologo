@@ -10,6 +10,10 @@ import {
   Bookmark,
   Check,
   RotateCcw,
+  Sparkles,
+  UploadCloud,
+  Loader2,
+  X,
 } from "lucide-react";
 import type { EvolucaoProntuario } from "@/lib/api";
 
@@ -84,6 +88,12 @@ export function ProntuarioEvolucaoTab({
   const [expandidoId, setExpandidoId] = useState<number | null>(evolucoesIniciais[0]?.id ?? null);
   const [modeloSelecionado, setModeloSelecionado] = useState<string | null>(null);
 
+  // Estados IA & Plaud
+  const [mostrandoIA, setMostrandoIA] = useState(false);
+  const [textoIA, setTextoIA] = useState("");
+  const [gerandoIA, setGerandoIA] = useState(false);
+  const [erroIA, setErroIA] = useState<string | null>(null);
+
   // Campos Oficiais CFP
   const [demanda, setDemanda] = useState("");
   const [intervencao, setIntervencao] = useState("");
@@ -107,6 +117,54 @@ export function ProntuarioEvolucaoTab({
     setEncaminhamentos("");
     setNotasConfidenciais("");
     setModeloSelecionado(null);
+  }
+
+  async function handleUploadArquivo(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      setTextoIA(text);
+    } catch {
+      setErroIA("Não foi possível ler o arquivo. Você pode copiar e colar o texto.");
+    }
+  }
+
+  async function handleGerarComIA() {
+    if (!textoIA.trim()) {
+      setErroIA("Cole a transcrição/resumo ou suba um arquivo antes de gerar.");
+      return;
+    }
+    setGerandoIA(true);
+    setErroIA(null);
+    try {
+      const res = await fetch("/api/ia/gerar-prontuario", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          texto: textoIA.trim(),
+          paciente_id: pacienteId,
+        }),
+      });
+
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.detail ?? "Falha ao processar com IA");
+      }
+
+      const data = await res.json();
+      setDemanda(data.demanda || "");
+      setIntervencao(data.intervencao || "");
+      setEvolucao(data.evolucao || "");
+      setEncaminhamentos(data.encaminhamentos || "");
+      setModeloSelecionado("ia_plaud");
+      setMostrandoForm(true);
+      setMostrandoIA(false);
+    } catch (err: any) {
+      setErroIA(err.message || "Erro de conexão com o serviço de IA.");
+    } finally {
+      setGerandoIA(false);
+    }
   }
 
   async function handleSalvar(e: React.FormEvent) {
@@ -167,20 +225,115 @@ export function ProntuarioEvolucaoTab({
           </p>
         </div>
 
-        {!mostrandoForm && (
-          <button
-            type="button"
-            onClick={() => {
-              limparFormulario();
-              setMostrandoForm(true);
-            }}
-            className="flex items-center gap-1.5 rounded-xl bg-accent px-4 py-2 text-xs font-bold text-white shadow-sm hover:opacity-95 transition cursor-pointer"
-          >
-            <Plus className="size-3.5" />
-            Nova Evolução
-          </button>
-        )}
+        <div className="flex items-center gap-2">
+          {!mostrandoForm && (
+            <button
+              type="button"
+              onClick={() => {
+                setErroIA(null);
+                setMostrandoIA((v) => !v);
+              }}
+              className="flex items-center gap-1.5 rounded-xl border border-accent/40 bg-accent/10 px-3.5 py-2 text-xs font-bold text-accent shadow-sm hover:bg-accent/20 transition cursor-pointer"
+            >
+              <Sparkles className="size-3.5" />
+              {mostrandoIA ? "Fechar IA" : "Preencher com IA (Plaud)"}
+            </button>
+          )}
+
+          {!mostrandoForm && (
+            <button
+              type="button"
+              onClick={() => {
+                limparFormulario();
+                setMostrandoForm(true);
+              }}
+              className="flex items-center gap-1.5 rounded-xl bg-accent px-4 py-2 text-xs font-bold text-white shadow-sm hover:opacity-95 transition cursor-pointer"
+            >
+              <Plus className="size-3.5" />
+              Nova Evolução
+            </button>
+          )}
+        </div>
       </div>
+
+      {/* ÁREA DE IMPORTAÇÃO E GERAÇÃO COM IA (PLAUD / ANOTAÇÃO) */}
+      {mostrandoIA && !mostrandoForm && (
+        <div className="rounded-2xl border-2 border-accent/40 bg-accent-soft/30 p-5 space-y-3.5 animate-aparecer shadow-md">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <Sparkles className="size-4 text-accent" />
+              <h4 className="text-sm font-bold text-fg">Preenchimento com IA via Plaud / Áudio / Anotações</h4>
+            </div>
+            <button
+              type="button"
+              onClick={() => setMostrandoIA(false)}
+              className="rounded-lg p-1 text-muted hover:bg-card hover:text-fg"
+            >
+              <X className="size-4" />
+            </button>
+          </div>
+
+          <p className="text-xs text-muted leading-relaxed">
+            Suba o arquivo exportado da Plaud (<code className="font-mono">.txt</code>, <code className="font-mono">.md</code>) ou cole o texto da sessão abaixo. A IA estruturará automaticamente nos 4 padrões oficiais do CFP.
+          </p>
+
+          <div className="space-y-3">
+            <div className="flex items-center gap-3">
+              <label className="flex items-center gap-2 rounded-xl border border-border bg-card px-3.5 py-2 text-xs font-semibold text-fg cursor-pointer hover:bg-accent-soft transition shadow-sm">
+                <UploadCloud className="size-3.5 text-accent" />
+                <span>Subir arquivo da Plaud</span>
+                <input
+                  type="file"
+                  accept=".txt,.md,.text"
+                  onChange={handleUploadArquivo}
+                  className="hidden"
+                />
+              </label>
+              <span className="text-[11px] text-muted">ou cole o texto diretamente abaixo:</span>
+            </div>
+
+            <textarea
+              value={textoIA}
+              onChange={(e) => setTextoIA(e.target.value)}
+              placeholder="Cole aqui a transcrição, resumo da Plaud ou suas anotações da sessão..."
+              rows={5}
+              className="w-full rounded-xl border border-border bg-card p-3 text-xs leading-relaxed text-fg placeholder:text-muted/70 focus:border-accent focus:outline-none"
+            />
+
+            {erroIA && (
+              <p className="text-xs font-semibold text-rose-500">{erroIA}</p>
+            )}
+
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setMostrandoIA(false)}
+                className="rounded-xl border border-border px-3.5 py-2 text-xs font-medium text-muted hover:bg-card hover:text-fg"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={handleGerarComIA}
+                disabled={gerandoIA || !textoIA.trim()}
+                className="flex items-center gap-2 rounded-xl bg-accent px-4 py-2 text-xs font-bold text-white shadow hover:opacity-95 disabled:opacity-50 cursor-pointer"
+              >
+                {gerandoIA ? (
+                  <>
+                    <Loader2 className="size-3.5 animate-spin" />
+                    <span>Analisando e estruturando CFP...</span>
+                  </>
+                ) : (
+                  <>
+                    <Sparkles className="size-3.5" />
+                    <span>Gerar Prontuário CFP com IA</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Barra de Modelos Rápidos Clínicos */}
       <div className="rounded-2xl border border-border bg-card/60 p-4 space-y-2.5">
@@ -219,8 +372,12 @@ export function ProntuarioEvolucaoTab({
               <FileText className="size-4 text-accent" />
               <h4 className="text-sm font-bold text-fg">Registro de Atendimento</h4>
               {modeloSelecionado && (
-                <span className="rounded-full bg-accent/10 px-2 py-0.5 text-[10px] font-bold text-accent">
-                  Modelo aplicado
+                <span className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
+                  modeloSelecionado === "ia_plaud"
+                    ? "bg-accent text-white shadow-sm"
+                    : "bg-accent/10 text-accent"
+                }`}>
+                  {modeloSelecionado === "ia_plaud" ? "✨ Estruturado com IA (Plaud)" : "Modelo aplicado"}
                 </span>
               )}
             </div>

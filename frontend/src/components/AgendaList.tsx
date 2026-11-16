@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { Lock, LockOpen, Mic, Pencil, Plus, X } from "lucide-react";
+import { ClipboardCheck, Lock, LockOpen, Mic, Pencil, Plus, UserX, X } from "lucide-react";
 import { Modal } from "@/components/Modal";
 import { Select } from "@/components/Select";
 import type { PlaudGravacaoDetalhe, PlaudGravacaoDisponivel } from "@/lib/api";
@@ -186,12 +186,14 @@ export function AgendaList({
   bloqueios,
   locais,
   pacientes,
+  tema,
 }: {
   diaISO: string;
   sessoes: SessaoPeriodo[];
   bloqueios: Bloqueio[];
   locais: Local[];
   pacientes: Paciente[];
+  tema?: "classico" | "landing";
 }) {
   const router = useRouter();
   const slots = calcularSlots(sessoes, bloqueios, diaISO);
@@ -266,6 +268,23 @@ export function AgendaList({
       return;
     }
     setConfirmacaoWhatsappMsg("Confirmação enviada por WhatsApp.");
+    setConfirmandoWhatsapp(false);
+  }
+
+  async function enviarLembreteAntiFalta(sessaoId: number) {
+    setConfirmandoWhatsapp(true);
+    setConfirmacaoWhatsappMsg(null);
+    const res = await fetch(`${API_URL}/sessoes/${sessaoId}/lembrete-anti-falta`, {
+      method: "POST",
+      credentials: "include",
+    });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      setConfirmacaoWhatsappMsg(data.detail ?? "Não foi possível enviar o lembrete agora.");
+      setConfirmandoWhatsapp(false);
+      return;
+    }
+    setConfirmacaoWhatsappMsg("Lembrete anti-falta enviado por WhatsApp com sucesso.");
     setConfirmandoWhatsapp(false);
   }
 
@@ -374,6 +393,17 @@ export function AgendaList({
     });
     setSalvando(false);
     setModalAberto(false);
+    router.refresh();
+  }
+
+  // Ações diretas na linha da agenda (tema landing): sem abrir modal.
+  async function mudarStatusDireto(sessao: SessaoPeriodo, status: "concluida" | "nao_compareceu" | "confirmada") {
+    await fetch(`${API_URL}/sessoes/${sessao.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      credentials: "include",
+      body: JSON.stringify({ status }),
+    });
     router.refresh();
   }
 
@@ -526,6 +556,89 @@ export function AgendaList({
                   ? "Concluída"
                   : "Não compareceu";
             const cor = corDoLocal(sessao.local_id, locais);
+            if (tema === "landing") {
+              const statusCard =
+                sessao.status === "confirmada"
+                  ? { label: "Confirmado", classe: "border-emerald-600/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400", ponto: "bg-emerald-500" }
+                  : sessao.status === "concluida"
+                    ? { label: "Atendido", classe: "border-accent/30 bg-accent-soft text-accent-dark", ponto: "bg-accent" }
+                    : { label: "Não compareceu", classe: "border-red-500/30 bg-red-500/10 text-red-600", ponto: "bg-red-500" };
+              const botaoIcone =
+                "flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-border text-muted transition-colors";
+              return (
+                <div
+                  key={horaLabel}
+                  className="border-b border-border px-5 py-4 last:border-0"
+                  style={{ borderLeft: `4px solid ${cor}`, paddingLeft: "calc(1.25rem - 4px)" }}
+                >
+                  <div className="flex items-center gap-2">
+                    <span className="flex-1 font-mono text-[14px] font-semibold text-fg">{horaLabel}</span>
+                    <span className={`flex items-center gap-1.5 rounded-full border px-3 py-1 text-[12px] font-bold ${statusCard.classe}`}>
+                      <span className={`h-1.5 w-1.5 rounded-full ${statusCard.ponto}`} />
+                      {statusCard.label}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => abrirEdicao(sessao)}
+                      aria-label="Editar sessão"
+                      title="Editar"
+                      className={`${botaoIcone} hover:bg-accent-soft hover:text-fg`}
+                    >
+                      <Pencil className="h-4 w-4" strokeWidth={2} />
+                    </button>
+                    {sessao.status !== "nao_compareceu" ? (
+                      <button
+                        type="button"
+                        onClick={() => mudarStatusDireto(sessao, "nao_compareceu")}
+                        aria-label="Marcar como não compareceu"
+                        title="Não compareceu"
+                        className={`${botaoIcone} hover:bg-amber-500/10 hover:text-amber-600`}
+                      >
+                        <UserX className="h-4 w-4" strokeWidth={2} />
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      onClick={(e) => cancelarDireto(sessao, e)}
+                      aria-label="Tirar paciente do horário (cancelar sessão)"
+                      title="Cancelar sessão"
+                      className={`${botaoIcone} hover:bg-red-500/10 hover:text-red-600`}
+                    >
+                      <X className="h-4 w-4" strokeWidth={2.25} />
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => abrirPreview(sessao)}
+                    className="mt-1.5 flex min-w-0 flex-wrap items-center gap-2 text-left"
+                  >
+                    <span className="truncate text-[14.5px] font-bold text-fg">{sessao.paciente_nome}</span>
+                    <span className="text-[12.5px] text-muted">{sessao.local_nome}</span>
+                    <span className="rounded-full bg-accent-soft px-2 py-0.5 text-[11.5px] font-bold text-accent-dark">
+                      {sessao.modalidade === "teleconsulta" ? "Teleconsulta" : "Presencial"}
+                    </span>
+                  </button>
+                  {sessao.status === "confirmada" ? (
+                    <button
+                      type="button"
+                      onClick={() => mudarStatusDireto(sessao, "concluida")}
+                      className="mt-3 flex w-full items-center justify-center gap-2 rounded-full border border-accent/40 py-2 text-[13.5px] font-semibold text-accent transition-colors hover:bg-accent-soft"
+                    >
+                      <ClipboardCheck className="h-4 w-4" strokeWidth={2} />
+                      Registrar atendimento
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => mudarStatusDireto(sessao, "confirmada")}
+                      className="mt-2 text-[12.5px] font-semibold text-muted hover:text-fg hover:underline"
+                    >
+                      Desfazer
+                    </button>
+                  )}
+                </div>
+              );
+            }
             return (
               <div
                 key={horaLabel}
@@ -554,9 +667,11 @@ export function AgendaList({
                     type="button"
                     onClick={(e) => cancelarDireto(sessao, e)}
                     aria-label="Cancelar sessão"
-                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-muted hover:bg-red-500/10 hover:text-red-600"
+                    // 44px de alvo (cabe dentro da linha de 50px, não muda o visual):
+                    // com 28px errar o toque e abrir a sessão por acidente era fácil.
+                    className="-mr-1.5 flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-muted active:bg-red-500/10 md:hover:bg-red-500/10 md:hover:text-red-600"
                   >
-                    <X className="h-3.5 w-3.5" strokeWidth={2.5} />
+                    <X className="h-4 w-4" strokeWidth={2.5} />
                   </button>
                 )}
               </div>
@@ -579,9 +694,9 @@ export function AgendaList({
                     type="button"
                     onClick={(e) => removerBloqueio(bloqueio, e)}
                     aria-label="Desbloquear horário"
-                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-muted hover:bg-accent-soft hover:text-fg"
+                    className="-mr-1.5 flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-muted active:bg-accent-soft md:hover:bg-accent-soft md:hover:text-fg"
                   >
-                    <Lock className="h-3.5 w-3.5" strokeWidth={2.25} />
+                    <Lock className="h-4 w-4" strokeWidth={2.25} />
                   </button>
                 </div>
                 {bloqueio.provavel_paciente_nome && (
@@ -620,9 +735,9 @@ export function AgendaList({
                 type="button"
                 onClick={() => abrirBloqueio(horaLabel)}
                 aria-label="Bloquear horário"
-                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-muted hover:bg-accent-soft hover:text-fg"
+                className="-mr-1.5 flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-muted active:bg-accent-soft md:hover:bg-accent-soft md:hover:text-fg"
               >
-                <LockOpen className="h-3.5 w-3.5" strokeWidth={2.25} />
+                <LockOpen className="h-4 w-4" strokeWidth={2.25} />
               </button>
             </div>
           );
@@ -645,14 +760,26 @@ export function AgendaList({
             <InfoRow label="Anotações" valor={sessaoVisualizando.observacoes || "—"} />
 
             <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-              <button
-                type="button"
-                onClick={() => confirmarPorWhatsapp(sessaoVisualizando.id)}
-                disabled={confirmandoWhatsapp}
-                className="rounded-xl border border-border px-4 py-2.5 text-[13.5px] font-bold text-fg transition-colors hover:bg-accent-soft disabled:opacity-60"
-              >
-                {confirmandoWhatsapp ? "Enviando..." : "Confirmar por WhatsApp"}
-              </button>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => enviarLembreteAntiFalta(sessaoVisualizando.id)}
+                  disabled={confirmandoWhatsapp}
+                  className="rounded-xl bg-accent/10 border border-accent/30 px-3.5 py-2 text-[13px] font-bold text-accent transition-colors hover:bg-accent/20 disabled:opacity-60 cursor-pointer"
+                  title="Envia lembrete 24h para o paciente responder 1 (Confirmo) ou 2 (Remarcar)"
+                >
+                  {confirmandoWhatsapp ? "Enviando..." : "📲 Lembrete Anti-Falta (WhatsApp)"}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => confirmarPorWhatsapp(sessaoVisualizando.id)}
+                  disabled={confirmandoWhatsapp}
+                  className="rounded-xl border border-border px-3.5 py-2 text-[13px] font-semibold text-fg transition-colors hover:bg-accent-soft disabled:opacity-60 cursor-pointer"
+                >
+                  {confirmandoWhatsapp ? "Enviando..." : "Registrar Agendamento"}
+                </button>
+              </div>
 
               <div className="flex gap-3">
                 <button

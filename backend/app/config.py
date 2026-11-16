@@ -10,6 +10,8 @@ class Settings(BaseSettings):
     database_url_migracao: str | None = None
     bot_habilitado: bool = False
     anthropic_api_key: str | None = None
+    openai_api_key: str | None = None
+    openai_model: str = "gpt-4.1-mini"
     gemini_api_key: str | None = None
     resend_api_key: str | None = None
     resend_from_email: str = "Consultório Psicologia <onboarding@resend.dev>"
