@@ -22,6 +22,7 @@ from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 import asyncpg
+import json
 
 TZ = ZoneInfo("America/Sao_Paulo")
 VALOR = 200
@@ -70,6 +71,189 @@ EVOLUCOES = [
 
 def dt(d: date, h: int, m: int = 0) -> datetime:
     return datetime.combine(d, time(h, m), tzinfo=TZ)
+
+
+TRANSCRICAO_ANA = """Speaker 1 00:00:04
+Oi, tudo bem? Essa semana foi mais tranquila que a anterior.
+
+Speaker 2 00:00:09
+Que bom ouvir isso. O que você percebe que ajudou?
+
+Speaker 1 00:00:15
+Fiz a respiração antes da reunião de segunda. Ainda senti o coração acelerar, mas não travei na apresentação.
+
+Speaker 2 00:00:27
+Isso é um avanço importante. E os pensamentos de "vou passar vergonha", apareceram?
+
+Speaker 1 00:00:35
+Apareceram, mas eu anotei no registro como você pediu e consegui questionar um pouco.
+
+Speaker 2 00:00:44
+Ótimo. Vamos olhar juntas esse registro e ver que evidências você encontrou contra esse pensamento.
+
+Speaker 1 00:00:52
+Tá. E o sono melhorou também, só acordei uma vez de madrugada.
+"""
+
+RESUMO_ANA = """**Resumo da sessão**
+
+- Paciente relata redução da ansiedade antecipatória antes de reuniões.
+- Aplicou a respiração diafragmática e o registro de pensamentos com sucesso.
+- Melhora do sono: apenas um despertar noturno na semana.
+
+**Próximos passos**
+
+- Manter registro de pensamentos.
+- Introduzir exposição gradual: conduzir a próxima reunião de equipe."""
+
+ANAMNESE_ANA = {
+    "nome_completo": "Ana Beatriz Moreira", "data_nascimento": "1994-03-12", "sexo": "Feminino",
+    "endereco": "Rua Aleixo Netto, 450 - Praia do Canto, Vitória/ES", "telefone": "(27) 99000-1234",
+    "profissao": "Analista de marketing",
+    "encaminhamento": "Indicação de uma amiga que já fez terapia na clínica.",
+    "inicio_sintomas": "Há cerca de 1 ano, após promoção no trabalho.",
+    "fatores_desencadeantes": "Apresentações em público, prazos curtos e cobranças da liderança.",
+    "frequencia_intensidade": "Crises de ansiedade 2 a 3 vezes por semana, intensidade moderada a alta.",
+    "tratamentos_anteriores": "Fez 4 meses de terapia em 2019; nunca usou medicação psiquiátrica.",
+    "avc": False, "traumatismo_craniano": False, "epilepsia": False, "tumores_cerebrais": False,
+    "enxaquecas_frequentes": True, "doenca_neurodegenerativa": False,
+    "infarto": False, "arritmia": False, "marca_passo": False,
+    "cirurgias": "Apendicectomia em 2012.", "implante_coclear": False,
+    "internacoes": "Somente na cirurgia de apêndice.",
+    "medicamentos_atuais": "Anticoncepcional oral.", "alergias": "Dipirona.",
+    "depressao": False, "ansiedade": True, "tea": False, "tdah": False,
+    "doencas_neurologicas_familia": "Avó materna teve AVC aos 78 anos.",
+    "transtornos_psiquiatricos_familia": "Mãe com histórico de ansiedade generalizada.",
+    "qualidade_sono": "Dificuldade para iniciar o sono; acorda cansada.",
+    "uso_alcool": True, "uso_alcool_frequencia": "Socialmente, fins de semana.",
+    "tabagismo": False, "uso_drogas_ilicitas": "Não.",
+    "funcao_a_trabalhar": "Humor e regulação da ansiedade.",
+}
+
+PLAUD_OUTROS = [
+    ("Sessão - luto e memórias", "Paciente trouxe lembranças do pai; elaboração do luto com acolhimento.",
+     "Trabalho com memórias afetivas e rituais de despedida."),
+    ("Sessão de casal - comunicação", "Casal praticou a técnica do falante-ouvinte; menos interrupções.",
+     "Treino de comunicação e acordos para pausas nas discussões."),
+    ("Sessão - burnout e limites", "Paciente identificou sinais de esgotamento e listou limites no trabalho.",
+     "Psicoeducação sobre burnout e plano de autocuidado."),
+]
+
+
+async def popular_ana_e_plaud(conn, pid, ativos, sessoes_concluidas, hoje) -> None:
+    """Ana Beatriz (1º paciente) com todas as abas preenchidas + gravações do Plaud."""
+    ana = ativos[0]
+    await conn.execute(
+        "UPDATE pacientes SET cpf = '123.456.789-09', anotacoes = $2 WHERE id = $1 AND profissional_id = $3",
+        ana,
+        "Prefere horários no fim da tarde. Responde melhor a tarefas escritas entre sessões.\n"
+        "Atenção: alergia a dipirona. Mãe também faz acompanhamento psicológico.\n"
+        "Meta combinada: conduzir a reunião mensal da equipe até o fim do semestre.",
+        pid,
+    )
+    sess_ana = [x for x in sessoes_concluidas if x[1] == ana]
+    # Prontuário: evolução em TODAS as sessões concluídas dela (as genéricas podem já ter algumas).
+    await conn.execute("DELETE FROM prontuario_evolucoes WHERE paciente_id = $1 AND profissional_id = $2", ana, pid)
+    etapas = [
+        ("Ansiedade antes de reuniões e insônia inicial.", "Acolhimento, contrato terapêutico e psicoeducação sobre ansiedade.",
+         "Paciente compreendeu o modelo cognitivo. Aplicados BAI (31) e BDI-II (12)."),
+        ("Pensamentos catastróficos sobre desempenho.", "Registro de pensamentos disfuncionais (RPD).",
+         "Identificou o pensamento 'vou passar vergonha' como recorrente."),
+        ("Sintomas físicos de ansiedade (taquicardia, tensão).", "Treino de respiração diafragmática e relaxamento muscular.",
+         "Relata uso da respiração em 2 situações na semana, com alívio parcial."),
+        ("Dificuldade de dormir.", "Higiene do sono e técnica de adiamento da preocupação.",
+         "Sono melhorou: latência reduziu de ~60 para ~25 minutos."),
+        ("Evitação de falar em público.", "Hierarquia de exposição gradual.",
+         "Conduziu uma pauta curta na reunião; ansiedade 6/10, abaixo do previsto (9/10)."),
+    ]
+    for i, (sid, _, d) in enumerate(sess_ana):
+        dem, interv, evol = etapas[min(i, len(etapas) - 1)] if i < len(etapas) else (
+            "Manutenção dos ganhos e prevenção de recaída.", "Revisão das técnicas e planejamento de metas.",
+            "Paciente estável, BAI atual 14. Mantém registro de pensamentos.")
+        await conn.execute(
+            "INSERT INTO prontuario_evolucoes (profissional_id, paciente_id, sessao_id, data_registro, demanda, intervencao, "
+            "evolucao, encaminhamentos, notas_confidenciais) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)",
+            pid, ana, sid, d, dem, interv, evol,
+            "Avaliação com clínico geral para investigar enxaqueca." if i == 0 else None,
+            "Relata conflito antigo com a chefia; aprofundar com cuidado." if i == 1 else None,
+        )
+    # Anamnese respondida.
+    await conn.execute(
+        "INSERT INTO anamnese_respostas (profissional_id, paciente_id, token, tipo_formulario, respostas, enviado_em, respondido_em) "
+        "VALUES ($1,$2,$3,'adulto',$4::jsonb,$5,$6)",
+        pid, ana, secrets.token_urlsafe(16), json.dumps(ANAMNESE_ANA, ensure_ascii=False),
+        datetime.now(TZ) - timedelta(days=45), datetime.now(TZ) - timedelta(days=44),
+    )
+    # Pacote, recibo, documentos e laudo.
+    await conn.execute(
+        "INSERT INTO pacotes_sessoes (profissional_id, paciente_id, nome, quantidade_total, quantidade_utilizada, valor_total, "
+        "status, status_pagamento, forma_pagamento, data_contratacao, data_validade, observacoes) "
+        "VALUES ($1,$2,'Plano Terapêutico - 12 sessões',12,$3,2160,'ativo','pago','pix',$4,$5,'Desconto de 10% no pacote.')",
+        pid, ana, min(len(sess_ana), 12), hoje - timedelta(days=42), hoje + timedelta(days=90),
+    )
+    n_rec = await conn.fetchval("SELECT count(*) FROM recibos WHERE profissional_id = $1", pid)
+    await conn.execute(
+        "INSERT INTO recibos (profissional_id, paciente_id, numero_recibo, valor, valor_extenso, forma_pagamento, mes_referencia, "
+        "datas_sessoes, descricao, token_validacao, status, data_emissao) VALUES "
+        "($1,$2,$3,2160,'dois mil cento e sessenta reais','pix','pacote',$4,"
+        "'Referente ao Plano Terapêutico de 12 sessões de psicoterapia.',$5,'emitido',$6)",
+        pid, ana, f"REC-{hoje.year}-{n_rec + 1:04d}", [d.isoformat() for _, _, d in sess_ana[:4]],
+        secrets.token_urlsafe(32), hoje - timedelta(days=42),
+    )
+    docs = [
+        ("declaracao_comparecimento", "Declaração de Comparecimento",
+         "Declaro, para os devidos fins, que Ana Beatriz Moreira compareceu à sessão de psicoterapia nesta data, das 17h às 17h50."),
+        ("atestado_psicologico", "Atestado Psicológico",
+         "Atesto que Ana Beatriz Moreira encontra-se em acompanhamento psicológico, necessitando de afastamento de suas "
+         "atividades laborais por 2 (dois) dias, a contar desta data."),
+        ("relatorio_psicologico", "Relatório Psicológico",
+         "Ana Beatriz Moreira está em psicoterapia de abordagem cognitivo-comportamental desde há 6 semanas, com demanda de "
+         "ansiedade relacionada ao trabalho. Observa-se redução dos sintomas ansiosos e melhora do sono. Recomenda-se a "
+         "continuidade do acompanhamento."),
+    ]
+    for i, (tipo, titulo, texto) in enumerate(docs):
+        await conn.execute(
+            "INSERT INTO documentos_psicologicos (profissional_id, paciente_id, tipo, titulo, conteudo_texto, data_emissao, token_validacao) "
+            "VALUES ($1,$2,$3,$4,$5,$6,$7)",
+            pid, ana, tipo, titulo, texto, hoje - timedelta(days=3 + i * 9), secrets.token_urlsafe(32),
+        )
+    await conn.execute(
+        "INSERT INTO laudos (profissional_id, paciente_id, nome, url, tamanho_bytes) "
+        "VALUES ($1,$2,'Laudo psicológico - Ana Beatriz.pdf','/demo/laudo-demonstracao.pdf',2291)",
+        pid, ana,
+    )
+    # Plaud: 3 gravações da Ana ligadas às últimas sessões dela.
+    for sid, _, d in sess_ana[-3:]:
+        gravado = dt(d, 17, 2)
+        await conn.execute(
+            "INSERT INTO plaud_gravacoes (profissional_id, sessao_id, transcricao, resumo, texto_curto, titulo, gravado_em, "
+            "payload_bruto, recebido_em, vinculado_em) VALUES ($1,$2,$3,$4,$5,$6,$7,'{}'::jsonb,$8,$8)",
+            pid, sid, TRANSCRICAO_ANA, RESUMO_ANA, "Redução da ansiedade antecipatória; sono melhor.",
+            f"Sessão Ana Beatriz - {d.strftime('%d/%m')}", gravado, gravado + timedelta(hours=1),
+        )
+    # Outros pacientes: uma gravação ligada à última sessão de cada.
+    for (titulo, resumo, curto), pac in zip(PLAUD_OUTROS, ativos[3:6]):
+        ult = [x for x in sessoes_concluidas if x[1] == pac]
+        if not ult:
+            continue
+        sid, _, d = ult[-1]
+        gravado = dt(d, 10)
+        await conn.execute(
+            "INSERT INTO plaud_gravacoes (profissional_id, sessao_id, transcricao, resumo, texto_curto, titulo, gravado_em, "
+            "payload_bruto, recebido_em, vinculado_em) VALUES ($1,$2,$3,$4,$5,$6,$7,'{}'::jsonb,$8,$8)",
+            pid, sid, f"Speaker 1 00:00:05\n{curto}\n\nSpeaker 2 00:00:20\nVamos aprofundar isso hoje.",
+            f"**Resumo**\n\n- {resumo}", curto, titulo, gravado, gravado + timedelta(hours=1),
+        )
+    # Duas gravações recentes ainda sem paciente (pra mostrar o vínculo manual).
+    for i, titulo in enumerate(["Gravação 14:00 - sem paciente identificado", "Gravação 09:30 - sem paciente identificado"]):
+        gravado = datetime.now(TZ) - timedelta(days=i + 1, hours=2)
+        await conn.execute(
+            "INSERT INTO plaud_gravacoes (profissional_id, transcricao, resumo, texto_curto, titulo, gravado_em, payload_bruto, recebido_em) "
+            "VALUES ($1,$2,$3,$4,$5,$6,'{}'::jsonb,$7)",
+            pid, "Speaker 1 00:00:03\nBom dia, desculpa o atraso.\n\nSpeaker 2 00:00:08\nSem problema, vamos começar.",
+            "**Resumo**\n\n- Sessão de acompanhamento; paciente relata semana estável.", "Semana estável.",
+            titulo, gravado, gravado + timedelta(minutes=55),
+        )
 
 
 async def main() -> None:
@@ -240,6 +424,8 @@ async def main() -> None:
                 pid, ativos[5], "Encaminho o(a) paciente para avaliação psiquiátrica, em acompanhamento psicoterapêutico "
                 "semanal por quadro de humor deprimido.", hoje - timedelta(days=12), secrets.token_urlsafe(32),
             )
+
+            await popular_ana_e_plaud(conn, pid, ativos, sessoes_concluidas, hoje)
 
             # Lista de espera.
             await conn.execute(
