@@ -5,7 +5,7 @@ import secrets
 from collections import deque
 from contextlib import asynccontextmanager
 from time import monotonic
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timezone
 from zoneinfo import ZoneInfo
 
 import asyncpg
@@ -524,6 +524,133 @@ async def registrar_diario_publico(token: str, body: RegistrarDiarioBody):
         )
 
     return {"ok": True, "id": novo_id}
+
+
+# ---------------------------------------------------------------------------
+# ESPAÇO DO PACIENTE / PORTAL WEB & PWA DO PACIENTE
+# ---------------------------------------------------------------------------
+
+@app.get("/publico/portal/{token}")
+async def obter_portal_paciente(token: str):
+    async with db.pool.acquire() as conn:
+        pid = await conn.fetchval("SELECT fn_profissional_id_por_token_diario($1)", token)
+        if not pid:
+            raise HTTPException(status_code=404, detail="Espaço do paciente não encontrado")
+        await conn.execute("SELECT set_config('app.profissional_id', $1, false)", str(pid))
+
+        paciente = await conn.fetchrow(
+            """
+            SELECT id, nome, telefone, email, cpf, token_diario
+            FROM pacientes
+            WHERE token_diario = $1
+            """,
+            token,
+        )
+        if not paciente:
+            raise HTTPException(status_code=404, detail="Paciente não encontrado")
+
+        profissional = await conn.fetchrow(
+            """
+            SELECT id, nome, crp, whatsapp_instance, nome_secretaria, valor_consulta
+            FROM profissionais
+            WHERE id = $1
+            """,
+            pid,
+        )
+
+        # Sessões do paciente (futuras e passadas recentes)
+        sessoes_rows = await conn.fetch(
+            """
+            SELECT s.id, s.data_hora, s.status, s.modalidade, s.valor_cobrado AS valor, s.link_teleconsulta,
+                   COALESCE(l.nome, 'Consultório') AS local_nome,
+                   l.endereco AS local_endereco
+            FROM sessoes s
+            LEFT JOIN locais l ON l.id = s.local_id
+            WHERE s.paciente_id = $1
+            ORDER BY s.data_hora DESC
+            LIMIT 15
+            """,
+            paciente["id"],
+        )
+
+        # Diário de humor recente
+        diario_rows = await conn.fetch(
+            """
+            SELECT id, data, humor, ansiedade, sono, notas, criado_em
+            FROM diario_emocional
+            WHERE paciente_id = $1
+            ORDER BY data DESC
+            LIMIT 14
+            """,
+            paciente["id"],
+        )
+
+        # Contratos do paciente
+        contratos_rows = await conn.fetch(
+            """
+            SELECT id, titulo, assinado, assinado_em, token_assinatura, frequencia, valor_sessao
+            FROM contratos_terapeuticos
+            WHERE paciente_id = $1
+            ORDER BY criado_em DESC
+            """,
+            paciente["id"],
+        )
+
+    agora = datetime.now(timezone.utc)
+    proxima_sessao = None
+    sessoes_lista = []
+    for s in sessoes_rows:
+        d = dict(s)
+        if d.get("data_hora"):
+            d["data_hora"] = d["data_hora"].isoformat()
+        sessoes_lista.append(d)
+
+    sessoes_futuras = [
+        s for s in sessoes_rows
+        if s["data_hora"] >= agora and s["status"] not in ("cancelada", "nao_compareceu")
+    ]
+    if sessoes_futuras:
+        s_prox = sorted(sessoes_futuras, key=lambda x: x["data_hora"])[0]
+        d_prox = dict(s_prox)
+        d_prox["data_hora"] = d_prox["data_hora"].isoformat()
+        proxima_sessao = d_prox
+
+    prof_dict = dict(profissional) if profissional else None
+    if prof_dict:
+        prof_dict["telefone"] = prof_dict.get("whatsapp_instance")
+
+    return {
+        "paciente": dict(paciente),
+        "profissional": prof_dict,
+        "proxima_sessao": proxima_sessao,
+        "sessoes": sessoes_lista,
+        "diario": [dict(r) for r in diario_rows],
+        "contratos": [dict(c) for c in contratos_rows],
+    }
+
+
+@app.post("/publico/portal/{token}/confirmar-sessao/{sessao_id}")
+async def confirmar_sessao_portal(token: str, sessao_id: int):
+    async with db.pool.acquire() as conn:
+        pid = await conn.fetchval("SELECT fn_profissional_id_por_token_diario($1)", token)
+        if not pid:
+            raise HTTPException(status_code=404, detail="Token inválido")
+        await conn.execute("SELECT set_config('app.profissional_id', $1, false)", str(pid))
+
+        paciente_id = await conn.fetchval("SELECT id FROM pacientes WHERE token_diario = $1", token)
+        if not paciente_id:
+            raise HTTPException(status_code=404, detail="Paciente não encontrado")
+
+        sessao = await conn.fetchrow(
+            "SELECT id, status FROM sessoes WHERE id = $1 AND paciente_id = $2",
+            sessao_id, paciente_id
+        )
+        if not sessao:
+            raise HTTPException(status_code=404, detail="Sessão não encontrada")
+
+        await conn.execute("UPDATE sessoes SET status = 'confirmada' WHERE id = $1", sessao_id)
+
+    return {"ok": True, "mensagem": "Presença confirmada com sucesso!"}
 
 
 
@@ -1471,7 +1598,7 @@ async def obter_paciente(paciente_id: int, profissional_id: int = Depends(auth.g
         row = await conn.fetchrow(
             """
             SELECT p.id, p.nome, p.telefone, p.email, p.cpf, p.data_nascimento, p.tipo_atendimento, p.tipo_procedimento,
-                   p.status, p.criado_em, p.consentimento_lgpd, p.consentimento_lgpd_data, p.tags, p.anotacoes,
+                   p.status, p.criado_em, p.consentimento_lgpd, p.consentimento_lgpd_data, p.tags, p.anotacoes, p.token_diario,
                    prox.data_hora AS proxima_sessao
             FROM pacientes p
             LEFT JOIN LATERAL (

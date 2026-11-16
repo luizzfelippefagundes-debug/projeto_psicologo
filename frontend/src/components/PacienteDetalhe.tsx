@@ -9,6 +9,7 @@ import {
   CheckCircle2,
   Copy,
   Edit3,
+  ExternalLink,
   Mail,
   MessageCircle,
   Phone,
@@ -197,6 +198,17 @@ export function PacienteDetalhe({
                   >
                     <MessageCircle className="h-4 w-4" strokeWidth={2.25} />
                     WhatsApp
+                  </a>
+                )}
+                {pacienteAtual.token_diario && (
+                  <a
+                    href={`/paciente/${pacienteAtual.token_diario}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="flex shrink-0 items-center gap-2 rounded-xl border border-teal-500/30 bg-teal-500/10 px-4 py-2.5 text-[11.5px] font-extrabold uppercase tracking-wider text-teal-600 dark:text-teal-400 transition-colors hover:bg-teal-500 hover:text-white shadow-sm"
+                  >
+                    <ExternalLink className="h-4 w-4" strokeWidth={2.25} />
+                    Espaço do Paciente
                   </a>
                 )}
               </div>

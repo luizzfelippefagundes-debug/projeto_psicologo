@@ -14,6 +14,7 @@ export type Paciente = {
   consentimento_lgpd_data: string | null;
   tags: string[];
   anotacoes: string | null;
+  token_diario?: string | null;
 };
 
 export const PROCEDIMENTOS = [

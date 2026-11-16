@@ -2,10 +2,10 @@ import { clerkMiddleware } from "@clerk/nextjs/server";
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 
-// Páginas abertas: entrada/cadastro do profissional, aviso de sem acesso, agendamento e anamnese
-// do paciente. /api/* roda pelo clerkMiddleware (o route handler precisa do auth()), mas nunca
-// redireciona: sem sessão, quem responde é o backend (401).
-const ABERTAS = ["/entrar", "/cadastro", "/sem-acesso", "/agendar", "/anamnese", "/validar", "/api", "/logos"];
+// Páginas abertas: entrada/cadastro do profissional, aviso de sem acesso, agendamento, anamnese,
+// diário emocional, contratos e portal do paciente. /api/* roda pelo clerkMiddleware (o route handler precisa do auth()),
+// mas nunca redireciona: sem sessão, quem responde é o backend (401).
+const ABERTAS = ["/entrar", "/cadastro", "/sem-acesso", "/agendar", "/anamnese", "/validar", "/diario", "/contrato", "/paciente", "/api", "/logos"];
 
 function proxyDoProfissional(request: NextRequest, userId: string | null) {
   const { pathname } = request.nextUrl;
