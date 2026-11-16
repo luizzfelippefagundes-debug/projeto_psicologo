@@ -104,12 +104,20 @@ export default function RootLayout({
               colorInputForeground: TEMA_LANDING ? "#1f2d33" : "#18181b",
               colorBorder: TEMA_LANDING ? "#cfe3df" : "#e4e4e7",
               colorDanger: "#dc2626",
+              // O Clerk deriva texto de botões a partir do modo escuro do sistema (prefers-color-scheme),
+              // mesmo com o cartão branco: sem fixar, "Continuar com Google" ficava branco no branco e
+              // o texto do "Continuar" ficava preto no botão escuro.
+              colorPrimaryForeground: "#ffffff",
+              colorNeutral: TEMA_LANDING ? "#1f2d33" : "#18181b",
               borderRadius: "14px",
               fontFamily: TEMA_LANDING ? "var(--font-jakarta), sans-serif" : "var(--font-inter), sans-serif",
             },
             elements: {
               card: TEMA_LANDING ? "border border-[#cfe3df] shadow-md" : "border border-[#e4e4e7] shadow-md",
               headerTitle: "hidden",
+              socialButtonsBlockButton: "!text-[#3f3f46]",
+              socialButtonsBlockButtonText: "!text-[#3f3f46]",
+              formButtonPrimary: "!text-white",
               headerSubtitle: "hidden",
             },
           }}
