@@ -234,6 +234,299 @@ async def validar_documento_publico(token: str):
     return dict(doc)
 
 
+# ---------------------------------------------------------------------------
+# CONTRATO TERAPÊUTICO COM ASSINATURA DIGITAL
+# ---------------------------------------------------------------------------
+
+class ContratoEmitirBody(BaseModel):
+    valor_sessao: float | None = None
+    frequencia: str = "semanal"
+    conteudo_customizado: str | None = None
+
+
+def _gerar_texto_contrato_padrao(
+    paciente_nome: str,
+    paciente_cpf: str | None,
+    profissional_nome: str,
+    profissional_crp: str | None,
+    valor_sessao: float | None,
+    frequencia: str,
+) -> str:
+    valor_str = f"R$ {valor_sessao:.2f}" if valor_sessao else "a combinar conforme tabela vigente"
+    cpf_str = f", inscrito(a) no CPF sob o nº {paciente_cpf}" if paciente_cpf else ""
+    crp_str = f"inscrito(a) no CRP sob o nº {profissional_crp}" if profissional_crp else "psicólogo(a) clínico(a)"
+
+    return (
+        f"CONTRATO DE PRESTAÇÃO DE SERVIÇOS PSICOLÓGICOS E TERMO DE CONSENTIMENTO\n\n"
+        f"Pelo presente instrumento, de um lado, {profissional_nome}, {crp_str}, doravante denominado(a) PSICÓLOGO(A), "
+        f"e de outro lado, {paciente_nome}{cpf_str}, doravante denominado(a) PACIENTE/CONTRATANTE, firmam o presente termo:\n\n"
+        f"1. DO OBJETO DO ATENDIMENTO\n"
+        f"O presente contrato tem por objeto a prestação de serviços psicológicos clínicos, conduzidos com rigor técnico e ético, "
+        f"conforme as diretrizes do Código de Ética Profissional do Psicólogo e resoluções do Conselho Federal de Psicologia (CFP).\n\n"
+        f"2. DA DURAÇÃO E FREQUÊNCIA DAS SESSÕES\n"
+        f"As sessões terapêuticas terão duração regulamentar de 50 (cinquenta) minutos, realizadas com frequência {frequencia}, "
+        f"em dia e horário previamente ajustados entre as partes.\n\n"
+        f"3. DAS FALTAS, ATRASOS E REMARCAÇÕES\n"
+        f"O horário ajustado fica reservado com exclusividade para o(a) paciente. Eventuais cancelamentos ou remarcações deverão ser "
+        f"comunicados com antecedência mínima de 24 (vinte e quatro) horas. Ausências não comunicadas dentro deste prazo serão computadas "
+        f"como sessão realizada em virtude da reserva de horário profissional.\n\n"
+        f"4. DOS HONORÁRIOS\n"
+        f"Fica acordado o valor de {valor_str} por sessão de atendimento, com quitação na data de cada atendimento ou fechamento periódico conforme acordado.\n\n"
+        f"5. DO SIGILO PROFISSIONAL E LGPD\n"
+        f"Todas as informações relatadas em sessão estão sob estrito sigilo profissional protegido pelo Código de Ética do Psicólogo. "
+        f"Os dados cadastrais e registros de prontuário são tratados em estrita observância à Lei Geral de Proteção de Dados (Lei nº 13.709/2018).\n\n"
+        f"Por estarem de pleno acordo com todas as cláusulas e condições, o(a) paciente firma digitalmente o presente instrumento."
+    )
+
+
+@app.get("/pacientes/{paciente_id}/contratos")
+async def listar_contratos_paciente(
+    paciente_id: int, profissional_id: int = Depends(auth.get_current_profissional_id)
+):
+    async with db.pool.acquire() as conn:
+        rows = await conn.fetch(
+            """
+            SELECT id, titulo, conteudo_texto, valor_sessao, frequencia, token_assinatura,
+                   assinado, assinado_em, assinatura_base64, ip_assinatura, criado_em
+            FROM contratos_terapeuticos
+            WHERE paciente_id = $1 AND profissional_id = $2
+            ORDER BY criado_em DESC
+            """,
+            paciente_id,
+            profissional_id,
+        )
+    return [dict(r) for r in rows]
+
+
+@app.post("/pacientes/{paciente_id}/contrato", status_code=status.HTTP_201_CREATED)
+async def criar_contrato_terapeutico(
+    paciente_id: int,
+    body: ContratoEmitirBody,
+    profissional_id: int = Depends(auth.get_current_profissional_id),
+):
+    async with db.pool.acquire() as conn:
+        paciente = await conn.fetchrow(
+            "SELECT id, nome, cpf FROM pacientes WHERE id = $1 AND profissional_id = $2",
+            paciente_id,
+            profissional_id,
+        )
+        if not paciente:
+            raise HTTPException(status_code=404, detail="Paciente não encontrado")
+
+        prof = await conn.fetchrow(
+            "SELECT nome, crp, valor_consulta FROM profissionais WHERE id = $1",
+            profissional_id,
+        )
+
+        valor_sessao = body.valor_sessao if body.valor_sessao is not None else prof["valor_consulta"]
+        texto = body.conteudo_customizado or _gerar_texto_contrato_padrao(
+            paciente_nome=paciente["nome"],
+            paciente_cpf=paciente["cpf"],
+            profissional_nome=prof["nome"],
+            profissional_crp=prof["crp"],
+            valor_sessao=valor_sessao,
+            frequencia=body.frequencia,
+        )
+
+        token = secrets.token_urlsafe(32)
+        novo_id = await conn.fetchval(
+            """
+            INSERT INTO contratos_terapeuticos (
+                profissional_id, paciente_id, titulo, conteudo_texto, valor_sessao, frequencia, token_assinatura
+            ) VALUES ($1, $2, $3, $4, $5, $6, $7)
+            RETURNING id
+            """,
+            profissional_id,
+            paciente_id,
+            "Contrato de Prestação de Serviços Psicológicos",
+            texto,
+            valor_sessao,
+            body.frequencia,
+            token,
+        )
+
+    return {"id": novo_id, "token_assinatura": token}
+
+
+@app.get("/publico/contrato/{token}")
+async def obter_contrato_publico(token: str):
+    async with db.pool.acquire() as conn:
+        pid = await conn.fetchval("SELECT fn_profissional_id_por_token_contrato($1)", token)
+        if not pid:
+            raise HTTPException(status_code=404, detail="Contrato não encontrado ou link expirado")
+        await conn.execute("SELECT set_config('app.profissional_id', $1, false)", str(pid))
+        row = await conn.fetchrow(
+            """
+            SELECT c.id, c.titulo, c.conteudo_texto, c.valor_sessao, c.frequencia,
+                   c.assinado, c.assinado_em, c.assinatura_base64, c.token_assinatura,
+                   p.nome AS paciente_nome, p.cpf AS paciente_cpf,
+                   pr.nome AS profissional_nome, pr.crp AS profissional_crp
+            FROM contratos_terapeuticos c
+            JOIN pacientes p ON p.id = c.paciente_id
+            JOIN profissionais pr ON pr.id = c.profissional_id
+            WHERE c.token_assinatura = $1
+            """,
+            token,
+        )
+    if not row:
+        raise HTTPException(status_code=404, detail="Contrato não encontrado ou link expirado")
+    return dict(row)
+
+
+class AssinarContratoBody(BaseModel):
+    assinatura_base64: str
+
+
+@app.post("/publico/contrato/{token}/assinar")
+async def assinar_contrato_publico(token: str, body: AssinarContratoBody, request: Request):
+    if not body.assinatura_base64 or not body.assinatura_base64.startswith("data:image"):
+        raise HTTPException(status_code=400, detail="Assinatura inválida")
+
+    ip = request.client.host if request.client else "desconhecido"
+    ua = request.headers.get("user-agent", "")
+
+    async with db.pool.acquire() as conn:
+        pid = await conn.fetchval("SELECT fn_profissional_id_por_token_contrato($1)", token)
+        if not pid:
+            raise HTTPException(status_code=404, detail="Contrato não encontrado")
+        await conn.execute("SELECT set_config('app.profissional_id', $1, false)", str(pid))
+
+        contrato = await conn.fetchrow(
+            "SELECT id, assinado, paciente_id FROM contratos_terapeuticos WHERE token_assinatura = $1", token
+        )
+        if not contrato:
+            raise HTTPException(status_code=404, detail="Contrato não encontrado")
+        if contrato["assinado"]:
+            return {"ok": True, "mensagem": "Contrato já se encontra assinado"}
+
+        await conn.execute(
+            """
+            UPDATE contratos_terapeuticos
+            SET assinado = TRUE, assinado_em = now(), assinatura_base64 = $1, ip_assinatura = $2, user_agent_assinatura = $3
+            WHERE id = $4
+            """,
+            body.assinatura_base64,
+            ip,
+            ua,
+            contrato["id"],
+        )
+
+        # Atualiza consentimento LGPD no paciente
+        await conn.execute(
+            "UPDATE pacientes SET consentimento_lgpd = TRUE, consentimento_lgpd_data = now() WHERE id = $1",
+            contrato["paciente_id"],
+        )
+
+    return {"ok": True, "mensagem": "Contrato assinado com sucesso"}
+
+
+# ---------------------------------------------------------------------------
+# DIÁRIO EMOCIONAL E DE HUMOR DO PACIENTE
+# ---------------------------------------------------------------------------
+
+class RegistrarDiarioBody(BaseModel):
+    humor: int
+    ansiedade: int
+    sono: int
+    notas: str | None = None
+
+
+@app.get("/pacientes/{paciente_id}/diario")
+async def obter_diario_paciente(
+    paciente_id: int, profissional_id: int = Depends(auth.get_current_profissional_id)
+):
+    async with db.pool.acquire() as conn:
+        paciente = await conn.fetchrow(
+            "SELECT id, nome, token_diario FROM pacientes WHERE id = $1 AND profissional_id = $2",
+            paciente_id,
+            profissional_id,
+        )
+        if not paciente:
+            raise HTTPException(status_code=404, detail="Paciente não encontrado")
+
+        rows = await conn.fetch(
+            """
+            SELECT id, data, humor, ansiedade, sono, notas, criado_em
+            FROM diario_emocional
+            WHERE paciente_id = $1
+            ORDER BY data DESC, criado_em DESC
+            LIMIT 30
+            """,
+            paciente_id,
+        )
+
+    return {
+        "paciente_nome": paciente["nome"],
+        "token_diario": paciente["token_diario"],
+        "registros": [dict(r) for r in rows],
+    }
+
+
+@app.get("/publico/diario/{token}")
+async def obter_diario_publico(token: str):
+    async with db.pool.acquire() as conn:
+        pid = await conn.fetchval("SELECT fn_profissional_id_por_token_diario($1)", token)
+        if not pid:
+            raise HTTPException(status_code=404, detail="Link do diário não encontrado")
+        await conn.execute("SELECT set_config('app.profissional_id', $1, false)", str(pid))
+
+        paciente = await conn.fetchrow(
+            "SELECT id, nome FROM pacientes WHERE token_diario = $1", token
+        )
+        if not paciente:
+            raise HTTPException(status_code=404, detail="Link do diário não encontrado")
+
+        registros = await conn.fetch(
+            """
+            SELECT id, data, humor, ansiedade, sono, notas
+            FROM diario_emocional
+            WHERE paciente_id = $1
+            ORDER BY data DESC
+            LIMIT 7
+            """,
+            paciente["id"],
+        )
+
+    return {
+        "paciente_nome": paciente["nome"],
+        "registros_recentes": [dict(r) for r in registros],
+    }
+
+
+@app.post("/publico/diario/{token}", status_code=status.HTTP_201_CREATED)
+async def registrar_diario_publico(token: str, body: RegistrarDiarioBody):
+    if not (1 <= body.humor <= 5) or not (1 <= body.ansiedade <= 5) or not (1 <= body.sono <= 5):
+        raise HTTPException(status_code=400, detail="Notas devem estar entre 1 e 5")
+
+    async with db.pool.acquire() as conn:
+        pid = await conn.fetchval("SELECT fn_profissional_id_por_token_diario($1)", token)
+        if not pid:
+            raise HTTPException(status_code=404, detail="Link do diário não encontrado")
+        await conn.execute("SELECT set_config('app.profissional_id', $1, false)", str(pid))
+
+        paciente_id = await conn.fetchval(
+            "SELECT id FROM pacientes WHERE token_diario = $1", token
+        )
+        if not paciente_id:
+            raise HTTPException(status_code=404, detail="Link do diário não encontrado")
+
+        novo_id = await conn.fetchval(
+            """
+            INSERT INTO diario_emocional (paciente_id, humor, ansiedade, sono, notas)
+            VALUES ($1, $2, $3, $4, $5)
+            RETURNING id
+            """,
+            paciente_id,
+            body.humor,
+            body.ansiedade,
+            body.sono,
+            body.notas,
+        )
+
+    return {"ok": True, "id": novo_id}
+
+
+
 class ReciboEmitirBody(BaseModel):
     valor: float
     mes_referencia: str

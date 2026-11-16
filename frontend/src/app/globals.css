@@ -53,7 +53,7 @@
 
 /* Tema da landing (paleta "verde-azulado calmo"). Vale onde houver data-tema="landing":
    no <html> em dev (NEXT_PUBLIC_TEMA=landing) ou no layout do painel quando o
-   profissional tem tema = 'landing' no banco. Quem não tem (Jamilly) segue no clássico. */
+   profissional tem tema = 'landing' no banco. Outros profissionais seguem no clássico. */
 /* Tema "landing": mesmas cores do clássico (o Luiz preferiu assim); muda só a fonte
    e os recursos extras (agenda em cartões, números nos gráficos, botão de palavra-chave). */
 [data-tema="landing"] {

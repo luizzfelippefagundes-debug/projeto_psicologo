@@ -29,6 +29,8 @@ import { ProntuarioEvolucaoTab } from "@/components/ProntuarioEvolucaoTab";
 import { DocumentosTab } from "@/components/DocumentosTab";
 import { RecibosTab } from "@/components/RecibosTab";
 import { PacotesTab } from "@/components/PacotesTab";
+import { ContratosTab } from "@/components/ContratosTab";
+import { DiarioEmocionalTab } from "@/components/DiarioEmocionalTab";
 import { ModalEditarPaciente } from "@/components/ModalEditarPaciente";
 import { ModeloDeLaudoTab } from "@/components/ModeloDeLaudoTab";
 import type { EvolucaoProntuario, DocumentoPsicologico, Recibo, Profissional, PacoteSessao } from "@/lib/api";
@@ -46,6 +48,8 @@ const ANOTACOES_MAX = 3000;
 const ABAS = [
   "Visão geral",
   "Prontuário CFP",
+  "Diário de Humor",
+  "Contratos & Termos",
   "Modelo de Laudo",
   "Pacotes de Sessões",
   "Recibos & Reembolso",
@@ -353,6 +357,23 @@ export function PacienteDetalhe({
           )}
           <ProntuarioEvolucaoTab pacienteId={pacienteAtual.id} evolucoesIniciais={evolucoes ?? []} />
         </div>
+      )}
+
+      {aba === "Diário de Humor" && (
+        <DiarioEmocionalTab
+          pacienteId={pacienteAtual.id}
+          pacienteNome={pacienteAtual.nome}
+          pacienteTelefone={pacienteAtual.telefone}
+        />
+      )}
+
+      {aba === "Contratos & Termos" && (
+        <ContratosTab
+          pacienteId={pacienteAtual.id}
+          pacienteNome={pacienteAtual.nome}
+          pacienteTelefone={pacienteAtual.telefone}
+          valorConsultaPadrao={profissional?.valor_consulta}
+        />
       )}
 
       {aba === "Modelo de Laudo" && (

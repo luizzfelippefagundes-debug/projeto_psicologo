@@ -19,6 +19,7 @@ import {
   TrendingUp,
   User,
   X,
+  FileSpreadsheet,
 } from "lucide-react";
 import type { ResumoFinanceiro, SessaoPendenteFinanceiro, Recibo } from "@/lib/api";
 import { formatDataBrasilia, formatHoraBrasilia } from "@/lib/format";
@@ -94,6 +95,56 @@ export function FinanceiroView({ resumoInicial }: Props) {
     navigator.clipboard.writeText(url);
     setLinkCopiadoToken(token);
     setTimeout(() => setLinkCopiadoToken(null), 2500);
+  }
+
+  function exportarCarneLeao() {
+    if (resumo.recibos.length === 0) {
+      alert("Nenhum recibo emitido para exportar.");
+      return;
+    }
+
+    const cabecalhos = [
+      "Data Pagamento",
+      "Numero Recibo",
+      "Mes Referencia",
+      "Nome Paciente",
+      "CPF Paciente",
+      "Pagador Responsavel",
+      "CPF Pagador",
+      "Valor (R$)",
+      "Descricao / Codigo Carne-Leao",
+      "Forma Pagamento",
+      "Autenticacao / Token",
+    ];
+
+    const linhas = resumo.recibos.map((r) => [
+      formatDataBrasilia(r.data_emissao || r.criado_em),
+      r.numero_recibo,
+      r.mes_referencia,
+      `"${(r.paciente_nome || "").replace(/"/g, '""')}"`,
+      r.paciente_cpf || "",
+      `"${(r.paciente_nome || "").replace(/"/g, '""')}"`,
+      r.paciente_cpf || "",
+      Number(r.valor).toFixed(2).replace(".", ","),
+      `"Serviços Psicológicos Clínicos - Despesa Médica / Saúde"`,
+      r.forma_pagamento || "Pix",
+      r.token_validacao || "",
+    ]);
+
+    const csvContent =
+      "\uFEFF" + [cabecalhos.join(";"), ...linhas.map((l) => l.join(";"))].join("\r\n");
+
+    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.setAttribute("href", url);
+    link.setAttribute(
+      "download",
+      `Carne_Leao_Contabilidade_${resumo.mes_referencia_atual.replace("/", "_")}.csv`
+    );
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
   }
 
   // Filtros de busca
@@ -236,28 +287,40 @@ export function FinanceiroView({ resumoInicial }: Props) {
             </button>
           </div>
 
-          {/* Campo de Busca */}
-          <div className="relative w-full sm:w-72">
-            <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
-            <input
-              type="text"
-              value={busca}
-              onChange={(e) => setBusca(e.target.value)}
-              placeholder={abaAtiva === "recibos" ? "Buscar recibo, paciente ou CPF" : "Buscar por paciente"}
-              enterKeyHint="search"
-              autoCapitalize="none"
-              autoCorrect="off"
-              className="min-h-11 w-full rounded-xl border border-border bg-sidebar py-2 pl-9 pr-11 text-[13.5px] text-fg placeholder:text-muted focus:border-accent focus:outline-none"
-            />
-            {busca && (
-              <button
-                onClick={() => setBusca("")}
-                aria-label="Limpar busca"
-                className="absolute right-0 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center text-muted md:hover:text-fg"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            )}
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={exportarCarneLeao}
+              className="flex min-h-11 items-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 text-[13px] font-bold text-emerald-600 transition hover:bg-emerald-500/20 active:scale-95 cursor-pointer dark:text-emerald-400"
+              title="Exportar planilha compatível com Carnê-Leão e Contador (Excel/CSV)"
+            >
+              <FileSpreadsheet className="h-4 w-4" />
+              <span>Exportar Carnê-Leão</span>
+            </button>
+
+            {/* Campo de Busca */}
+            <div className="relative w-full sm:w-72">
+              <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
+              <input
+                type="text"
+                value={busca}
+                onChange={(e) => setBusca(e.target.value)}
+                placeholder={abaAtiva === "recibos" ? "Buscar recibo, paciente ou CPF" : "Buscar por paciente"}
+                enterKeyHint="search"
+                autoCapitalize="none"
+                autoCorrect="off"
+                className="min-h-11 w-full rounded-xl border border-border bg-sidebar py-2 pl-9 pr-11 text-[13.5px] text-fg placeholder:text-muted focus:border-accent focus:outline-none"
+              />
+              {busca && (
+                <button
+                  onClick={() => setBusca("")}
+                  aria-label="Limpar busca"
+                  className="absolute right-0 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center text-muted md:hover:text-fg"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              )}
+            </div>
           </div>
         </div>
       </div>
