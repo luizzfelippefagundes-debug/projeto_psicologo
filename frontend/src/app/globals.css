@@ -101,6 +101,57 @@ div[data-tema="landing"] {
   display: inline;
 }
 
+/* Botão de adicionar palavra-chave. Clássico: "+" tracejado (como sempre foi).
+   Tema landing: botão com ícone e rótulo, do tamanho das etiquetas. */
+.botao-tag-mais {
+  display: flex;
+  height: 1.5rem;
+  width: 1.5rem;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9999px;
+  border: 1px dashed var(--color-muted);
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--color-muted);
+}
+.botao-tag-mais:hover {
+  border-color: var(--color-accent);
+  color: var(--color-accent);
+}
+.botao-tag-mais .icone-tag-mais,
+.botao-tag-mais .rotulo-tag-mais {
+  display: none;
+}
+[data-tema="landing"] .botao-tag-mais {
+  width: auto;
+  height: auto;
+  gap: 0.25rem;
+  padding: 0.375rem 0.75rem;
+  border: 1px solid color-mix(in srgb, var(--color-accent) 40%, transparent);
+  background: color-mix(in srgb, var(--color-accent-soft) 60%, transparent);
+  font-size: 12px;
+  color: var(--color-accent-dark);
+  transition: background 0.15s, color 0.15s, transform 0.1s;
+}
+[data-tema="landing"] .botao-tag-mais:hover {
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+  color: #fff;
+}
+[data-tema="landing"] .botao-tag-mais:active {
+  transform: scale(0.95);
+}
+[data-tema="landing"] .botao-tag-mais .texto-tag-mais {
+  display: none;
+}
+[data-tema="landing"] .botao-tag-mais .icone-tag-mais {
+  display: block;
+}
+[data-tema="landing"] .botao-tag-mais .rotulo-tag-mais {
+  display: inline;
+}
+
 @theme inline {
   --color-accent: var(--color-accent);
   --color-accent-dark: var(--color-accent-dark);

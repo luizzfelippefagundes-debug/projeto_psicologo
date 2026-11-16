@@ -12,6 +12,7 @@ import {
   Mail,
   MessageCircle,
   Phone,
+  Plus,
   Radio,
   ShieldCheck,
   Sparkles,
@@ -262,9 +263,12 @@ export function PacienteDetalhe({
               type="button"
               onClick={() => setAdicionandoTag(true)}
               title="Adicionar palavra-chave"
-              className="flex h-6 w-6 items-center justify-center rounded-full border border-dashed border-muted text-[14px] font-bold text-muted hover:border-accent hover:text-accent"
+              aria-label="Adicionar palavra-chave"
+              className="botao-tag-mais"
             >
-              +
+              <Plus className="icone-tag-mais h-3.5 w-3.5" strokeWidth={2.75} />
+              <span className="texto-tag-mais">+</span>
+              <span className="rotulo-tag-mais">Palavra-chave</span>
             </button>
           )}
         </div>
