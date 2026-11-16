@@ -258,14 +258,17 @@ async def popular_ana_e_plaud(conn, pid, ativos, sessoes_concluidas, hoje) -> No
 
 async def main() -> None:
     if len(sys.argv) < 2:
-        sys.exit("uso: popular_demo.py email [--limpar]")
+        sys.exit("uso: popular_demo.py <email|id> [--limpar]")
     email = sys.argv[1].strip().lower()
     limpar = "--limpar" in sys.argv
     rnd = random.Random(42)
 
     conn = await asyncpg.connect(os.environ["DATABASE_URL_MIGRACAO"])
     try:
-        prof = await conn.fetchrow("SELECT id, nome FROM profissionais WHERE lower(email) = $1", email)
+        if email.isdigit():  # também aceita o id do profissional
+            prof = await conn.fetchrow("SELECT id, nome FROM profissionais WHERE id = $1", int(email))
+        else:
+            prof = await conn.fetchrow("SELECT id, nome FROM profissionais WHERE lower(email) = $1", email)
         if prof is None:
             sys.exit(f"profissional {email} não existe: convide e entre uma vez no sistema antes.")
         pid = prof["id"]
