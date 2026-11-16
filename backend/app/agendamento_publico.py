@@ -107,18 +107,20 @@ async def agendar_publico(body: AgendarBody, clerk_user_id: str = Depends(get_cu
                     clerk_user_id, paciente_existente["id"],
                 )
             else:
+                import secrets
                 tipo_procedimento = "neuromodulacao" if body.procedimento_estimulacao else None
+                tok_diario = secrets.token_hex(16)
                 paciente = await conn.fetchrow(
                     """
                     INSERT INTO pacientes (
                         profissional_id, nome, telefone, email, data_nascimento, tipo_procedimento,
-                        tipo_atendimento, consentimento_lgpd, consentimento_lgpd_data, clerk_user_id
+                        tipo_atendimento, consentimento_lgpd, consentimento_lgpd_data, clerk_user_id, token_diario
                     )
-                    VALUES ($1, $2, $3, $4, $5, $6, 'individual', true, now(), $7)
-                    RETURNING id, nome, email, telefone, tipo_procedimento, data_nascimento
+                    VALUES ($1, $2, $3, $4, $5, $6, 'individual', true, now(), $7, $8)
+                    RETURNING id, nome, email, telefone, tipo_procedimento, data_nascimento, token_diario
                     """,
                     profissional["id"], body.nome, body.telefone, body.email, body.data_nascimento,
-                    tipo_procedimento, clerk_user_id,
+                    tipo_procedimento, clerk_user_id, tok_diario,
                 )
 
         whatsapp_instance = await conn.fetchval(
@@ -150,15 +152,22 @@ async def meu_perfil(slug: str, clerk_user_id: str = Depends(get_current_clerk_u
     async with db.pool.acquire() as conn:
         profissional = await _buscar_profissional_por_slug(conn, slug)
         paciente = await conn.fetchrow(
-            "SELECT nome, telefone, email FROM pacientes WHERE profissional_id = $1 AND clerk_user_id = $2",
+            """
+            SELECT id, nome, telefone, email, token_diario
+            FROM pacientes
+            WHERE profissional_id = $1 AND clerk_user_id = $2
+            """,
             profissional["id"], clerk_user_id,
         )
-    # Sem paciente vinculado ainda é um estado válido — logou via Clerk mas nunca
-    # completou um agendamento (dados de contato entram nesse primeiro agendamento,
-    # não no login). Devolve nulo em vez de 404 pra não exigir tratamento de erro à
-    # toa no front.
+        if paciente is not None and not paciente["token_diario"]:
+            import secrets
+            novo_token = secrets.token_hex(16)
+            await conn.execute("UPDATE pacientes SET token_diario = $1 WHERE id = $2", novo_token, paciente["id"])
+            paciente = await conn.fetchrow(
+                "SELECT id, nome, telefone, email, token_diario FROM pacientes WHERE id = $1", paciente["id"]
+            )
     if paciente is None:
-        return {"nome": None, "telefone": None, "email": None}
+        return {"id": None, "nome": None, "telefone": None, "email": None, "token_diario": None}
     return dict(paciente)
 
 

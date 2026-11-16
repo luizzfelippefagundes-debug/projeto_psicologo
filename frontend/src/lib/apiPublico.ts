@@ -15,9 +15,11 @@ export type SessaoPublica = {
 };
 
 export type PerfilPublico = {
+  id?: number | null;
   nome: string | null;
   telefone: string | null;
   email: string | null;
+  token_diario?: string | null;
 };
 
 async function fetchPublico<T>(path: string, token: string, init?: RequestInit): Promise<T> {
