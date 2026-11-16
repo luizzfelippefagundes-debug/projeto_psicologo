@@ -152,20 +152,6 @@ div[data-tema="landing"] {
   display: inline;
 }
 
-/* Radar 3D do mapeamento (tema landing): o prisma "brota" do chão ao abrir. */
-@keyframes radar3d-subir {
-  from { transform: scaleY(0.2) translateY(40px); opacity: 0; }
-  to { transform: none; opacity: 1; }
-}
-.radar3d-prisma {
-  transform-box: view-box;
-  transform-origin: 50% 52%;
-  animation: radar3d-subir 700ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-@media (prefers-reduced-motion: reduce) {
-  .radar3d-prisma { animation: none; }
-}
-
 @theme inline {
   --color-accent: var(--color-accent);
   --color-accent-dark: var(--color-accent-dark);

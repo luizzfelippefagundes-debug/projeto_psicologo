@@ -468,7 +468,7 @@ export function PacienteDetalhe({
         </div>
       )}
 
-      {aba === "Anamnese" && <AnamnesePainel anamnese={anamnese} tema={profissional?.tema} />}
+      {aba === "Anamnese" && <AnamnesePainel anamnese={anamnese} />}
     </div>
   );
 }
@@ -477,7 +477,7 @@ function respondido(valor: string | boolean | undefined | null): boolean {
   return valor !== undefined && valor !== null && valor !== "";
 }
 
-function AnamnesePainel({ anamnese, tema }: { anamnese: AnamneseDetalhe; tema?: "classico" | "landing" }) {
+function AnamnesePainel({ anamnese }: { anamnese: AnamneseDetalhe }) {
   const [secaoAtiva, setSecaoAtiva] = useState(0);
   const [visao, setVisao] = useState<"respostas" | "mapa">("respostas");
 
@@ -525,7 +525,7 @@ function AnamnesePainel({ anamnese, tema }: { anamnese: AnamneseDetalhe; tema?: 
         pct: bools.length ? Math.round((100 * sinalizados.length) / bools.length) : 0,
       };
     })
-    .filter((e) => e.total >= (tema === "landing" ? 1 : 2));
+    .filter((e) => e.total >= 2);
 
   const atual = secoes[Math.min(secaoAtiva, secoes.length - 1)];
   const curtos = atual.comResposta.filter((c) => c.tipo === "booleano");
@@ -563,7 +563,7 @@ function AnamnesePainel({ anamnese, tema }: { anamnese: AnamneseDetalhe; tema?: 
       </div>
 
       {visao === "mapa" ? (
-        tema === "landing" ? <MapeamentoRadar3D eixos={eixos} /> : <MapeamentoClinico eixos={eixos} />
+        <MapeamentoClinico eixos={eixos} />
       ) : (
 
       <div className="grid lg:grid-cols-[300px_1fr]">
@@ -721,282 +721,6 @@ function MapeamentoClinico({ eixos }: { eixos: Eixo[] }) {
         ))}
       </div>
     </div>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// Tema landing: mapeamento com radar em perspectiva (prisma 3D) + barras ao lado.
-// O clássico (MapeamentoClinico / RadarClinico) continua igual pra quem usa ele.
-// ---------------------------------------------------------------------------
-function MapeamentoRadar3D({ eixos }: { eixos: Eixo[] }) {
-  const [destaque, setDestaque] = useState<number | null>(null);
-  if (eixos.length === 0) {
-    return (
-      <p className="p-8 text-center text-[14px] text-muted">
-        Esse formulário não tem perguntas de sim/não suficientes pra montar o mapeamento.
-      </p>
-    );
-  }
-  const totalSim = eixos.reduce((acc, e) => acc + e.sinalizados.length, 0);
-  const totalItens = eixos.reduce((acc, e) => acc + e.total, 0);
-  const pctGeral = totalItens ? Math.round((100 * totalSim) / totalItens) : 0;
-
-  return (
-    <div className="grid lg:grid-cols-[1fr_340px]">
-      <div className="relative overflow-hidden p-6 sm:p-8">
-        <div
-          aria-hidden
-          className="pointer-events-none absolute -left-24 -top-24 h-72 w-72 rounded-full opacity-40 blur-3xl"
-          style={{ background: "radial-gradient(circle, #8a7fb8 0%, transparent 70%)" }}
-        />
-        <div className="relative flex flex-wrap items-start justify-between gap-4">
-          <div>
-            <p className="text-[11px] font-extrabold uppercase tracking-[0.3em] text-accent">Mapeamento clínico</p>
-            <h3 className="mt-1 text-2xl font-extrabold">Áreas sinalizadas na anamnese</h3>
-          </div>
-          <div className="text-right">
-            <p className="text-[10.5px] font-extrabold uppercase tracking-wider text-muted">Índice geral</p>
-            <p
-              className="bg-clip-text text-6xl font-extrabold leading-none text-transparent"
-              style={{ backgroundImage: "linear-gradient(135deg, var(--color-accent) 0%, #8a7fb8 100%)" }}
-            >
-              {pctGeral}%
-            </p>
-            <p className="mt-1 text-[12px] text-muted">
-              {totalSim} de {totalItens} itens
-            </p>
-          </div>
-        </div>
-
-        {eixos.length >= 3 ? (
-          <Radar3D eixos={eixos} destaque={destaque} onDestaque={setDestaque} />
-        ) : (
-          <p className="mt-8 text-[13.5px] text-muted">São poucas áreas pra desenhar o radar — veja o detalhamento ao lado.</p>
-        )}
-
-        <div className="relative mt-1 flex items-center justify-center gap-5 text-[11px] font-extrabold uppercase tracking-wider text-muted">
-          <span className="flex items-center gap-2">
-            <span className="h-2.5 w-2.5 rounded-full" style={{ background: "linear-gradient(135deg, var(--color-accent), #8a7fb8)" }} />
-            Paciente
-          </span>
-          <span className="flex items-center gap-2">
-            <span className="h-2.5 w-2.5 rounded-full border border-border" />
-            Escala (0–100%)
-          </span>
-        </div>
-        <p className="relative mt-3 text-center text-[11.5px] text-muted">
-          Proporção de respostas “Sim” em cada área do formulário. É um resumo das respostas, não um diagnóstico.
-        </p>
-      </div>
-
-      <div className="flex flex-col gap-2.5 border-t border-border p-5 lg:border-l lg:border-t-0">
-        {eixos.map((eixo, i) => {
-          const ativo = destaque === i;
-          return (
-            <div
-              key={eixo.nome}
-              onMouseEnter={() => setDestaque(i)}
-              onMouseLeave={() => setDestaque(null)}
-              className={`rounded-2xl border p-4 transition-all ${
-                ativo ? "border-accent bg-accent-soft shadow-[0_8px_24px_var(--color-shadow)]" : "border-border bg-card"
-              }`}
-            >
-              <div className="flex items-center justify-between gap-3">
-                <p className="text-[11px] font-extrabold uppercase tracking-wider">{eixo.nome}</p>
-                <p className={`text-[12.5px] font-extrabold ${eixo.pct > 0 ? "text-accent" : "text-muted"}`}>{eixo.pct}%</p>
-              </div>
-              <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-border">
-                <div
-                  className="h-full rounded-full transition-[width] duration-700"
-                  style={{ width: `${eixo.pct}%`, background: "linear-gradient(90deg, var(--color-accent), #8a7fb8)" }}
-                />
-              </div>
-              {eixo.sinalizados.length > 0 && (
-                <div className="mt-2.5 flex flex-wrap gap-1.5">
-                  {eixo.sinalizados.map((item) => (
-                    <span key={item} className="rounded-full bg-accent-soft px-2.5 py-1 text-[11px] font-bold leading-none text-accent-dark">
-                      {item}
-                    </span>
-                  ))}
-                </div>
-              )}
-            </div>
-          );
-        })}
-      </div>
-    </div>
-  );
-}
-
-function Radar3D({
-  eixos,
-  destaque,
-  onDestaque,
-}: {
-  eixos: Eixo[];
-  destaque: number | null;
-  onDestaque: (i: number | null) => void;
-}) {
-  // Chão do radar "deitado" (achatado no eixo Y) e o polígono do paciente vira um prisma
-  // com paredes laterais — dá a sensação de 3D sem biblioteca nenhuma.
-  const largura = 640;
-  const altura = 440;
-  const cx = largura / 2;
-  const cy = 230;
-  const raio = 190;
-  const achatar = 0.58;
-  const alturaPrisma = 34;
-  const n = eixos.length;
-  const angulo = (i: number) => -Math.PI / 2 + (2 * Math.PI * i) / n;
-  const pt = (i: number, f: number, elevar = 0): [number, number] => [
-    cx + raio * f * Math.cos(angulo(i)),
-    cy + raio * f * Math.sin(angulo(i)) * achatar - elevar,
-  ];
-  const pts = (arr: [number, number][]) => arr.map((p) => p.join(",")).join(" ");
-  const minimo = 0.06; // área zerada ainda aparece como um pontinho no centro
-  const f = (i: number) => Math.max(eixos[i].pct / 100, minimo);
-  const base = eixos.map((_, i) => pt(i, f(i)));
-  const topo = eixos.map((_, i) => pt(i, f(i), alturaPrisma));
-
-  // Paredes: de trás pra frente (menor y médio primeiro) pra sobrepor certo.
-  const paredes = eixos
-    .map((_, i) => {
-      const j = (i + 1) % n;
-      return { i, j, yMedio: (base[i][1] + base[j][1]) / 2 };
-    })
-    .sort((a, b) => a.yMedio - b.yMedio);
-
-  return (
-    <svg
-      viewBox={`0 0 ${largura} ${altura}`}
-      role="img"
-      aria-label="Radar 3D do mapeamento clínico por área"
-      className="radar3d relative mx-auto mt-2 h-auto w-full max-w-[640px] overflow-visible"
-    >
-      <defs>
-        <linearGradient id="r3d-topo" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0%" stopColor="var(--color-accent)" stopOpacity={0.9} />
-          <stop offset="100%" stopColor="#8a7fb8" stopOpacity={0.85} />
-        </linearGradient>
-        <linearGradient id="r3d-parede" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="var(--color-accent-dark)" stopOpacity={0.75} />
-          <stop offset="100%" stopColor="var(--color-accent-dark)" stopOpacity={0.25} />
-        </linearGradient>
-        <radialGradient id="r3d-chao" cx="50%" cy="50%" r="50%">
-          <stop offset="0%" stopColor="var(--color-accent)" stopOpacity={0.12} />
-          <stop offset="100%" stopColor="var(--color-accent)" stopOpacity={0} />
-        </radialGradient>
-        <filter id="r3d-brilho" x="-30%" y="-30%" width="160%" height="160%">
-          <feGaussianBlur stdDeviation="8" result="b" />
-          <feMerge>
-            <feMergeNode in="b" />
-            <feMergeNode in="SourceGraphic" />
-          </feMerge>
-        </filter>
-      </defs>
-
-      {/* chão */}
-      <ellipse cx={cx} cy={cy} rx={raio * 1.05} ry={raio * achatar * 1.05} fill="url(#r3d-chao)" />
-      {[0.25, 0.5, 0.75, 1].map((anel, k) => (
-        <polygon
-          key={anel}
-          points={pts(eixos.map((_, i) => pt(i, anel)))}
-          fill={k % 2 === 0 ? "var(--color-accent-soft)" : "none"}
-          fillOpacity={0.5}
-          stroke="var(--color-border)"
-          strokeWidth={1}
-        />
-      ))}
-      {eixos.map((_, i) => {
-        const [x, y] = pt(i, 1);
-        return (
-          <line
-            key={i}
-            x1={cx}
-            y1={cy}
-            x2={x}
-            y2={y}
-            stroke={destaque === i ? "var(--color-accent)" : "var(--color-border)"}
-            strokeWidth={destaque === i ? 2 : 1}
-            strokeDasharray={destaque === i ? undefined : "3 4"}
-          />
-        );
-      })}
-
-      {/* prisma do paciente */}
-      <g className="radar3d-prisma">
-        <polygon points={pts(base)} fill="var(--color-accent-dark)" fillOpacity={0.18} filter="url(#r3d-brilho)" />
-        {paredes.map(({ i, j }) => (
-          <polygon
-            key={`p${i}`}
-            points={pts([base[i], base[j], topo[j], topo[i]])}
-            fill="url(#r3d-parede)"
-            stroke="var(--color-accent-dark)"
-            strokeOpacity={0.35}
-            strokeWidth={1}
-            strokeLinejoin="round"
-          />
-        ))}
-        <polygon
-          points={pts(topo)}
-          fill="url(#r3d-topo)"
-          stroke="#ffffff"
-          strokeOpacity={0.8}
-          strokeWidth={2}
-          strokeLinejoin="round"
-          filter="url(#r3d-brilho)"
-        />
-        {eixos.map((_, i) => (
-          <line
-            key={`h${i}`}
-            x1={base[i][0]}
-            y1={base[i][1]}
-            x2={topo[i][0]}
-            y2={topo[i][1]}
-            stroke="#ffffff"
-            strokeOpacity={0.5}
-            strokeWidth={1}
-          />
-        ))}
-        {topo.map(([x, y], i) => (
-          <g key={`v${i}`} onMouseEnter={() => onDestaque(i)} onMouseLeave={() => onDestaque(null)} className="cursor-pointer">
-            <circle cx={x} cy={y} r={destaque === i ? 11 : 0} fill="var(--color-accent)" fillOpacity={0.2} />
-            <circle cx={x} cy={y} r={destaque === i ? 6.5 : 5} fill="#ffffff" stroke="var(--color-accent)" strokeWidth={2.5} />
-          </g>
-        ))}
-      </g>
-
-      {/* rótulos */}
-      {eixos.map((eixo, i) => {
-        const [lx, ly] = pt(i, 1.2);
-        const cos = Math.cos(angulo(i));
-        const sin = Math.sin(angulo(i));
-        const ativo = destaque === i;
-        return (
-          <text
-            key={eixo.nome}
-            x={lx}
-            y={sin < -0.5 ? ly - 10 : ly}
-            textAnchor={cos > 0.3 ? "start" : cos < -0.3 ? "end" : "middle"}
-            dominantBaseline="middle"
-            fontSize={13}
-            fontWeight={800}
-            letterSpacing="0.06em"
-            fill={ativo ? "var(--color-accent)" : "var(--color-fg)"}
-            onMouseEnter={() => onDestaque(i)}
-            onMouseLeave={() => onDestaque(null)}
-            className="cursor-default"
-          >
-            <tspan x={lx} dy="-0.35em">
-              {eixo.nome.toUpperCase()}
-            </tspan>
-            <tspan x={lx} dy="1.45em" fontSize={12.5} fill={eixo.pct > 0 ? "var(--color-accent)" : "var(--color-muted)"}>
-              {eixo.pct}%
-            </tspan>
-          </text>
-        );
-      })}
-    </svg>
   );
 }
 
