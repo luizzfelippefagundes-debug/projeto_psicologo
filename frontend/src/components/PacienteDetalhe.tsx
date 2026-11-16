@@ -736,6 +736,8 @@ function RadarClinico({ eixos }: { eixos: Eixo[] }) {
     [cx + raio * fracao * Math.cos(angulo(i)), cy + raio * fracao * Math.sin(angulo(i))] as const;
   const poligono = (fracao: (i: number) => number) =>
     eixos.map((_, i) => ponto(i, fracao(i)).join(",")).join(" ");
+  // Dica ao passar o mouse (só aparece no tema landing — ver .radar-dica no globals.css).
+  const [hover, setHover] = useState<number | null>(null);
 
   return (
     <svg
@@ -764,8 +766,23 @@ function RadarClinico({ eixos }: { eixos: Eixo[] }) {
         const [lx, ly] = ponto(i, 1.18);
         const cos = Math.cos(angulo(i));
         return (
-          <g key={eixo.nome}>
+          <g key={eixo.nome} onMouseEnter={() => setHover(i)} onMouseLeave={() => setHover(null)}>
+            {hover === i && (
+              <line
+                className="radar-dica"
+                x1={cx}
+                y1={cy}
+                x2={ponto(i, 1)[0]}
+                y2={ponto(i, 1)[1]}
+                stroke="var(--color-gold)"
+                strokeWidth={1.5}
+                strokeDasharray="4 4"
+              />
+            )}
+            {hover === i && <circle className="radar-dica" cx={x} cy={y} r={10} fill="var(--color-gold)" fillOpacity={0.25} />}
             <circle cx={x} cy={y} r={4} fill="var(--color-gold)" />
+            {/* área invisível maior pra facilitar acertar o ponto com o mouse */}
+            <circle cx={x} cy={y} r={18} fill="transparent" className="cursor-pointer" />
             <text
               x={lx}
               y={ly}
@@ -786,7 +803,35 @@ function RadarClinico({ eixos }: { eixos: Eixo[] }) {
           </g>
         );
       })}
+      {hover !== null && <DicaRadar eixo={eixos[hover]} ponto={ponto(hover, eixos[hover].pct / 100)} largura={largura} />}
     </svg>
+  );
+}
+
+function DicaRadar({ eixo, ponto, largura }: { eixo: Eixo; ponto: readonly [number, number]; largura: number }) {
+  const linhas = [
+    `${eixo.sinalizados.length} de ${eixo.total} ${eixo.total === 1 ? "item" : "itens"} marcados como “Sim”`,
+    ...(eixo.sinalizados.length ? [eixo.sinalizados.join(", ")] : ["Nenhum item sinalizado"]),
+  ];
+  const w = Math.min(320, Math.max(190, ...linhas.map((l) => l.length * 6.6 + 28), eixo.nome.length * 9 + 80));
+  const h = 30 + linhas.length * 18 + 10;
+  const x = Math.min(Math.max(ponto[0] - w / 2, 4), largura - w - 4);
+  const y = ponto[1] - h - 14 < 0 ? ponto[1] + 14 : ponto[1] - h - 14;
+  return (
+    <g className="radar-dica pointer-events-none">
+      <rect x={x} y={y} width={w} height={h} rx={12} fill="var(--color-card)" stroke="var(--color-border)" />
+      <text x={x + 14} y={y + 22} fontSize={13} fontWeight={800} fill="var(--color-fg)">
+        {eixo.nome}
+        <tspan dx={8} fill="var(--color-gold)">
+          {eixo.pct}%
+        </tspan>
+      </text>
+      {linhas.map((l, k) => (
+        <text key={k} x={x + 14} y={y + 42 + k * 18} fontSize={11.5} fontWeight={k === 0 ? 600 : 700} fill={k === 0 ? "var(--color-muted)" : "var(--color-gold)"}>
+          {l.length > 46 ? l.slice(0, 45) + "…" : l}
+        </text>
+      ))}
+    </g>
   );
 }
 

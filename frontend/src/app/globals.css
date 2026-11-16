@@ -131,6 +131,15 @@ div[data-tema="landing"] {
   max-width: 900px;
 }
 
+/* Dica do radar ao passar o mouse: só no tema landing (no clássico fica como sempre foi). */
+.radar-dica {
+  display: none;
+}
+[data-tema="landing"] .radar-dica {
+  display: inline;
+  filter: drop-shadow(0 8px 18px var(--color-shadow));
+}
+
 @theme inline {
   --color-accent: var(--color-accent);
   --color-accent-dark: var(--color-accent-dark);
