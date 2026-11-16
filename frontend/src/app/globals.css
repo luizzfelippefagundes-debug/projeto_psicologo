@@ -54,36 +54,10 @@
 /* Tema da landing (paleta "verde-azulado calmo"). Vale onde houver data-tema="landing":
    no <html> em dev (NEXT_PUBLIC_TEMA=landing) ou no layout do painel quando o
    profissional tem tema = 'landing' no banco. Quem não tem (Jamilly) segue no clássico. */
+/* Tema "landing": mesmas cores do clássico (o Luiz preferiu assim); muda só a fonte
+   e os recursos extras (agenda em cartões, números nos gráficos, botão de palavra-chave). */
 [data-tema="landing"] {
-  --color-accent: #2f6f73;
-  --color-accent-dark: #1d4e52;
-  --color-accent-soft: #e6f0ee;
-  --color-bg: #f4f8f7;
-  --color-bg-grad-start: #f7fbfa;
-  --color-bg-grad-end: #e9f2f0;
-  --color-card: #ffffff;
-  --color-sidebar: #ffffff;
-  --color-fg: #1f2d33;
-  --color-muted: #4b5b61;
-  --color-border: #cfe3df;
-  --color-shadow: rgba(29, 78, 82, 0.1);
   --font-sans-app: var(--font-jakarta);
-}
-
-html[data-tema="landing"].dark,
-.dark [data-tema="landing"] {
-  --color-accent: #3f8a8e;
-  --color-accent-dark: #cfe3df;
-  --color-accent-soft: #1a3133;
-  --color-bg: #0e1a1b;
-  --color-bg-grad-start: #10201f;
-  --color-bg-grad-end: #0a1414;
-  --color-card: #142425;
-  --color-sidebar: #10201f;
-  --color-fg: #e8f1f0;
-  --color-muted: #93a7aa;
-  --color-border: #23393b;
-  --color-shadow: rgba(0, 0, 0, 0.6);
 }
 
 /* O painel é um div dentro do body: precisa repintar fundo, cor e fonte ele mesmo. */

@@ -96,24 +96,24 @@ export default function RootLayout({
           localization={ptBR}
           appearance={{
             variables: {
-              colorPrimary: TEMA_LANDING ? "#2f6f73" : "#27272a",
+              colorPrimary: "#27272a",
               colorBackground: "#ffffff",
-              colorForeground: TEMA_LANDING ? "#1f2d33" : "#18181b",
-              colorMutedForeground: TEMA_LANDING ? "#4b5b61" : "#71717a",
+              colorForeground: "#18181b",
+              colorMutedForeground: "#71717a",
               colorInput: "#ffffff",
-              colorInputForeground: TEMA_LANDING ? "#1f2d33" : "#18181b",
-              colorBorder: TEMA_LANDING ? "#cfe3df" : "#e4e4e7",
+              colorInputForeground: "#18181b",
+              colorBorder: "#e4e4e7",
               colorDanger: "#dc2626",
               // O Clerk deriva texto de botões a partir do modo escuro do sistema (prefers-color-scheme),
               // mesmo com o cartão branco: sem fixar, "Continuar com Google" ficava branco no branco e
               // o texto do "Continuar" ficava preto no botão escuro.
               colorPrimaryForeground: "#ffffff",
-              colorNeutral: TEMA_LANDING ? "#1f2d33" : "#18181b",
+              colorNeutral: "#18181b",
               borderRadius: "14px",
               fontFamily: TEMA_LANDING ? "var(--font-jakarta), sans-serif" : "var(--font-inter), sans-serif",
             },
             elements: {
-              card: TEMA_LANDING ? "border border-[#cfe3df] shadow-md" : "border border-[#e4e4e7] shadow-md",
+              card: "border border-[#e4e4e7] shadow-md",
               headerTitle: "hidden",
               socialButtonsBlockButton: "!text-[#3f3f46]",
               socialButtonsBlockButtonText: "!text-[#3f3f46]",
