@@ -742,7 +742,7 @@ function RadarClinico({ eixos }: { eixos: Eixo[] }) {
       viewBox={`0 0 ${largura} ${altura}`}
       role="img"
       aria-label="Radar do mapeamento clínico por área"
-      className="mx-auto mt-4 h-auto w-full max-w-[640px] overflow-visible"
+      className="radar-clinico mx-auto mt-4 h-auto w-full max-w-[640px] overflow-visible"
     >
       {[0.25, 0.5, 0.75, 1].map((f) => (
         <polygon key={f} points={poligono(() => f)} fill="none" stroke="var(--color-border)" strokeWidth={1} />

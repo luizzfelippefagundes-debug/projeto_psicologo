@@ -126,6 +126,11 @@ div[data-tema="landing"] {
   display: inline;
 }
 
+/* Radar do mapeamento da anamnese maior no tema landing (no clássico segue 640px). */
+[data-tema="landing"] .radar-clinico {
+  max-width: 900px;
+}
+
 @theme inline {
   --color-accent: var(--color-accent);
   --color-accent-dark: var(--color-accent-dark);
