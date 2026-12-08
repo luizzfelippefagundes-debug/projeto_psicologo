@@ -9,7 +9,7 @@ from datetime import date, datetime, time, timezone
 from zoneinfo import ZoneInfo
 
 import asyncpg
-from fastapi import Depends, FastAPI, HTTPException, Request, Response, status
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, Response, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import RedirectResponse
 import anthropic
@@ -17,7 +17,7 @@ from google import genai
 from google.genai import types as genai_types
 from pydantic import BaseModel, EmailStr
 
-from app import agendamento_publico, anamnese, auth, bot, clerk_auth, db, evolution, google_calendar, ia, icloud_calendar, lembretes, notificacoes, plaud, reengajamento, reservas
+from app import agendamento, agendamento_publico, anamnese, auth, bot, briefings, clerk_auth, db, evolution, google_calendar, ia, icloud_calendar, importador, lembretes, notificacoes, plaud, reengajamento, reservas, transmissoes
 from app.extenso import valor_por_extenso
 from app.config import settings
 from app.slug import slugificar
@@ -37,6 +37,8 @@ async def lifespan(app: FastAPI):
             asyncio.create_task(google_calendar.loop_sincronizacao()),
             asyncio.create_task(icloud_calendar.loop_sincronizacao()),
             asyncio.create_task(reengajamento.loop_reengajamento()),
+            asyncio.create_task(briefings.loop_briefings()),
+            asyncio.create_task(transmissoes.loop_transmissoes()),
         ]
     yield
     for t in tarefas:
@@ -52,6 +54,10 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=[
         "http://localhost:3000",
+        "https://noroesteclinic.com.br",
+        "https://www.noroesteclinic.com.br",
+        "https://noroesteclinic.noroestesistemas.com.br",
+        "https://noroesteclinic.vercel.app",
     ],
     allow_credentials=True,
     allow_methods=["*"],
@@ -512,10 +518,11 @@ async def registrar_diario_publico(token: str, body: RegistrarDiarioBody):
 
         novo_id = await conn.fetchval(
             """
-            INSERT INTO diario_emocional (paciente_id, humor, ansiedade, sono, notas)
-            VALUES ($1, $2, $3, $4, $5)
+            INSERT INTO diario_emocional (profissional_id, paciente_id, humor, ansiedade, sono, notas)
+            VALUES ($1, $2, $3, $4, $5, $6)
             RETURNING id
             """,
+            pid,
             paciente_id,
             body.humor,
             body.ansiedade,
@@ -530,17 +537,45 @@ async def registrar_diario_publico(token: str, body: RegistrarDiarioBody):
 # ESPAÇO DO PACIENTE / PORTAL WEB & PWA DO PACIENTE
 # ---------------------------------------------------------------------------
 
+@app.get("/publico/anexos/{token}")
+async def baixar_anexo_publico(token: str):
+    async with db.pool.acquire() as conn:
+        pid = await conn.fetchval("SELECT fn_profissional_id_por_token_anexo($1)", token)
+        if not pid:
+            raise HTTPException(status_code=404, detail="Arquivo não encontrado")
+        await conn.execute("SELECT set_config('app.profissional_id', $1, false)", str(pid))
+        row = await conn.fetchrow(
+            "SELECT nome_arquivo, mime_type, dados FROM laudos_arquivos WHERE token = $1",
+            token,
+        )
+    if not row:
+        raise HTTPException(status_code=404, detail="Arquivo não encontrado")
+    nome_seguro = "".join(
+        ch if ch.isalnum() or ch in "._- " else "_"
+        for ch in (row["nome_arquivo"] or "documento")
+    ).strip() or "documento"
+    return Response(
+        content=bytes(row["dados"]),
+        media_type=row["mime_type"] or "application/octet-stream",
+        headers={
+            "Content-Disposition": f'inline; filename="{nome_seguro}"',
+            "Cache-Control": "public, max-age=86400",
+        },
+    )
+
+
 @app.get("/publico/portal/{token}")
 async def obter_portal_paciente(token: str):
     async with db.pool.acquire() as conn:
         pid = await conn.fetchval("SELECT fn_profissional_id_por_token_diario($1)", token)
         if not pid:
             raise HTTPException(status_code=404, detail="Espaço do paciente não encontrado")
+        db.profissional_atual.set(pid)
         await conn.execute("SELECT set_config('app.profissional_id', $1, false)", str(pid))
 
         paciente = await conn.fetchrow(
             """
-            SELECT id, nome, telefone, email, cpf, token_diario
+            SELECT id, nome, telefone, email, cpf, token_diario, tipo_atendimento, tipo_procedimento
             FROM pacientes
             WHERE token_diario = $1
             """,
@@ -551,24 +586,31 @@ async def obter_portal_paciente(token: str):
 
         profissional = await conn.fetchrow(
             """
-            SELECT id, nome, crp, whatsapp_instance, nome_secretaria, valor_consulta
+            SELECT id, nome, slug, crp, especialidade, endereco_consultorio,
+                   whatsapp_instance, nome_secretaria, valor_consulta
             FROM profissionais
             WHERE id = $1
             """,
             pid,
         )
 
+        locais_rows = await conn.fetch(
+            "SELECT id, nome, endereco FROM locais WHERE profissional_id = $1 ORDER BY nome",
+            pid,
+        )
+
         # Sessões do paciente (futuras e passadas recentes)
         sessoes_rows = await conn.fetch(
             """
-            SELECT s.id, s.data_hora, s.status, s.modalidade, s.valor_cobrado AS valor, s.link_teleconsulta,
+            SELECT s.id, s.data_hora, s.duracao_minutos, s.status, s.modalidade,
+                   s.valor_cobrado AS valor, s.link_teleconsulta,
                    COALESCE(l.nome, 'Consultório') AS local_nome,
                    l.endereco AS local_endereco
             FROM sessoes s
             LEFT JOIN locais l ON l.id = s.local_id
             WHERE s.paciente_id = $1
             ORDER BY s.data_hora DESC
-            LIMIT 15
+            LIMIT 25
             """,
             paciente["id"],
         )
@@ -579,8 +621,8 @@ async def obter_portal_paciente(token: str):
             SELECT id, data, humor, ansiedade, sono, notas, criado_em
             FROM diario_emocional
             WHERE paciente_id = $1
-            ORDER BY data DESC
-            LIMIT 14
+            ORDER BY data DESC, id DESC
+            LIMIT 20
             """,
             paciente["id"],
         )
@@ -603,6 +645,8 @@ async def obter_portal_paciente(token: str):
         d = dict(s)
         if d.get("data_hora"):
             d["data_hora"] = d["data_hora"].isoformat()
+        if d.get("valor") is not None:
+            d["valor"] = float(d["valor"])
         sessoes_lista.append(d)
 
     sessoes_futuras = [
@@ -613,20 +657,109 @@ async def obter_portal_paciente(token: str):
         s_prox = sorted(sessoes_futuras, key=lambda x: x["data_hora"])[0]
         d_prox = dict(s_prox)
         d_prox["data_hora"] = d_prox["data_hora"].isoformat()
+        if d_prox.get("valor") is not None:
+            d_prox["valor"] = float(d_prox["valor"])
         proxima_sessao = d_prox
 
     prof_dict = dict(profissional) if profissional else None
     if prof_dict:
-        prof_dict["telefone"] = prof_dict.get("whatsapp_instance")
+        if prof_dict.get("valor_consulta") is not None:
+            prof_dict["valor_consulta"] = float(prof_dict["valor_consulta"])
+        inst = str(prof_dict.get("whatsapp_instance") or "")
+        digits = "".join(ch for ch in inst if ch.isdigit())
+        prof_dict["telefone"] = digits if len(digits) >= 10 else None
+
+    contratos_lista = []
+    for c in contratos_rows:
+        dc = dict(c)
+        if dc.get("valor_sessao") is not None:
+            dc["valor_sessao"] = float(dc["valor_sessao"])
+        contratos_lista.append(dc)
 
     return {
         "paciente": dict(paciente),
         "profissional": prof_dict,
+        "locais": [dict(l) for l in locais_rows],
         "proxima_sessao": proxima_sessao,
         "sessoes": sessoes_lista,
         "diario": [dict(r) for r in diario_rows],
-        "contratos": [dict(c) for c in contratos_rows],
+        "contratos": contratos_lista,
     }
+
+
+@app.get("/publico/portal/{token}/horarios")
+async def horarios_portal_paciente(token: str, local_id: int, data: date, duracao_minutos: int = 60):
+    async with db.pool.acquire() as conn:
+        pid = await conn.fetchval("SELECT fn_profissional_id_por_token_diario($1)", token)
+        if not pid:
+            raise HTTPException(status_code=404, detail="Espaço do paciente não encontrado")
+        db.profissional_atual.set(pid)
+        await conn.execute("SELECT set_config('app.profissional_id', $1, false)", str(pid))
+
+        local = await conn.fetchval(
+            "SELECT id FROM locais WHERE id = $1 AND profissional_id = $2",
+            local_id, pid,
+        )
+        if local is None:
+            raise HTTPException(status_code=404, detail="Local não encontrado")
+
+    livres = await agendamento.horarios_disponiveis(pid, local_id, data, duracao_minutos)
+    return {"horarios": livres}
+
+
+class PortalAgendarBody(BaseModel):
+    local_id: int
+    data_hora: datetime
+    modalidade: str = "presencial"
+    duracao_minutos: int = 50
+
+
+@app.post("/publico/portal/{token}/agendar", status_code=status.HTTP_201_CREATED)
+async def agendar_portal_paciente(token: str, body: PortalAgendarBody):
+    modalidade = body.modalidade if body.modalidade in ("presencial", "teleconsulta") else "presencial"
+    async with db.pool.acquire() as conn:
+        pid = await conn.fetchval("SELECT fn_profissional_id_por_token_diario($1)", token)
+        if not pid:
+            raise HTTPException(status_code=404, detail="Espaço do paciente não encontrado")
+        db.profissional_atual.set(pid)
+        await conn.execute("SELECT set_config('app.profissional_id', $1, false)", str(pid))
+
+        paciente = await conn.fetchrow(
+            "SELECT id, nome, email, telefone, tipo_procedimento, data_nascimento FROM pacientes WHERE token_diario = $1",
+            token,
+        )
+        if not paciente:
+            raise HTTPException(status_code=404, detail="Paciente não encontrado")
+
+        local = await conn.fetchrow(
+            "SELECT id, nome FROM locais WHERE id = $1 AND profissional_id = $2",
+            body.local_id, pid,
+        )
+        if not local:
+            raise HTTPException(status_code=404, detail="Local não encontrado")
+
+        whatsapp_instance = await conn.fetchval(
+            "SELECT whatsapp_instance FROM profissionais WHERE id = $1", pid
+        )
+
+        try:
+            sessao = await agendamento.criar_sessao_e_notificar(
+                conn,
+                profissional_id=pid,
+                paciente=paciente,
+                local=local,
+                data_hora=body.data_hora,
+                duracao_minutos=body.duracao_minutos,
+                modalidade=modalidade,
+                whatsapp_instance=whatsapp_instance,
+            )
+        except asyncpg.exceptions.ExclusionViolationError:
+            raise HTTPException(
+                status_code=409,
+                detail="Esse horário acabou de ser ocupado. Por favor, escolha outro.",
+            )
+
+    return {"ok": True, "sessao_id": sessao["id"], "data_hora": sessao["data_hora"].isoformat()}
 
 
 @app.post("/publico/portal/{token}/confirmar-sessao/{sessao_id}")
@@ -635,6 +768,7 @@ async def confirmar_sessao_portal(token: str, sessao_id: int):
         pid = await conn.fetchval("SELECT fn_profissional_id_por_token_diario($1)", token)
         if not pid:
             raise HTTPException(status_code=404, detail="Token inválido")
+        db.profissional_atual.set(pid)
         await conn.execute("SELECT set_config('app.profissional_id', $1, false)", str(pid))
 
         paciente_id = await conn.fetchval("SELECT id FROM pacientes WHERE token_diario = $1", token)
@@ -651,6 +785,31 @@ async def confirmar_sessao_portal(token: str, sessao_id: int):
         await conn.execute("UPDATE sessoes SET status = 'confirmada' WHERE id = $1", sessao_id)
 
     return {"ok": True, "mensagem": "Presença confirmada com sucesso!"}
+
+
+@app.post("/publico/portal/{token}/cancelar-sessao/{sessao_id}")
+async def cancelar_sessao_portal(token: str, sessao_id: int):
+    async with db.pool.acquire() as conn:
+        pid = await conn.fetchval("SELECT fn_profissional_id_por_token_diario($1)", token)
+        if not pid:
+            raise HTTPException(status_code=404, detail="Token inválido")
+        db.profissional_atual.set(pid)
+        await conn.execute("SELECT set_config('app.profissional_id', $1, false)", str(pid))
+
+        paciente_id = await conn.fetchval("SELECT id FROM pacientes WHERE token_diario = $1", token)
+        if not paciente_id:
+            raise HTTPException(status_code=404, detail="Paciente não encontrado")
+
+        sessao = await conn.fetchrow(
+            "SELECT id, status FROM sessoes WHERE id = $1 AND paciente_id = $2",
+            sessao_id, paciente_id,
+        )
+        if not sessao:
+            raise HTTPException(status_code=404, detail="Sessão não encontrada")
+
+        await conn.execute("UPDATE sessoes SET status = 'cancelada' WHERE id = $1", sessao_id)
+
+    return {"ok": True, "mensagem": "Sessão cancelada."}
 
 
 
@@ -819,16 +978,80 @@ async def validar_recibo_publico(token: str):
 async def obter_resumo_financeiro(
     profissional_id: int = Depends(auth.get_current_profissional_id)
 ):
-    hoje = date.today()
+    hoje = datetime.now(ZoneInfo("America/Sao_Paulo")).date()
     mes_atual_str = f"{hoje.month:02d}/{hoje.year}"
-    
+
     async with db.pool.acquire() as conn:
-        # 1. Total faturado no mês atual (soma de recibos do mês)
-        faturamento_mes = await conn.fetchval(
+        valor_consulta_prof = await conn.fetchval(
+            "SELECT valor_consulta FROM profissionais WHERE id = $1",
+            profissional_id,
+        )
+        valor_padrao = float(valor_consulta_prof) if valor_consulta_prof else 200.00
+
+        # 1. Total recebido por baixas de sessões no mês e no ano (exclui sessões de pacote para não duplicar)
+        recebido_sessoes_mes = await conn.fetchval(
+            """
+            SELECT COALESCE(SUM(valor_cobrado), 0)
+            FROM sessoes
+            WHERE profissional_id = $1
+              AND status_pagamento = 'pago'
+              AND COALESCE(forma_pagamento, '') <> 'pacote'
+              AND EXTRACT(MONTH FROM COALESCE(data_pagamento, (data_hora AT TIME ZONE 'America/Sao_Paulo')::date)) = $2
+              AND EXTRACT(YEAR FROM COALESCE(data_pagamento, (data_hora AT TIME ZONE 'America/Sao_Paulo')::date)) = $3
+            """,
+            profissional_id,
+            hoje.month,
+            hoje.year,
+        )
+
+        recebido_sessoes_ano = await conn.fetchval(
+            """
+            SELECT COALESCE(SUM(valor_cobrado), 0)
+            FROM sessoes
+            WHERE profissional_id = $1
+              AND status_pagamento = 'pago'
+              AND COALESCE(forma_pagamento, '') <> 'pacote'
+              AND EXTRACT(YEAR FROM COALESCE(data_pagamento, (data_hora AT TIME ZONE 'America/Sao_Paulo')::date)) = $2
+            """,
+            profissional_id,
+            hoje.year,
+        )
+
+        # 2. Total recebido por pacotes pagos no mês e no ano
+        recebido_pacotes_mes = await conn.fetchval(
+            """
+            SELECT COALESCE(SUM(valor_total), 0)
+            FROM pacotes_sessoes
+            WHERE profissional_id = $1
+              AND status_pagamento = 'pago'
+              AND status <> 'cancelado'
+              AND EXTRACT(MONTH FROM COALESCE(data_contratacao, (criado_em AT TIME ZONE 'America/Sao_Paulo')::date)) = $2
+              AND EXTRACT(YEAR FROM COALESCE(data_contratacao, (criado_em AT TIME ZONE 'America/Sao_Paulo')::date)) = $3
+            """,
+            profissional_id,
+            hoje.month,
+            hoje.year,
+        )
+
+        recebido_pacotes_ano = await conn.fetchval(
+            """
+            SELECT COALESCE(SUM(valor_total), 0)
+            FROM pacotes_sessoes
+            WHERE profissional_id = $1
+              AND status_pagamento = 'pago'
+              AND status <> 'cancelado'
+              AND EXTRACT(YEAR FROM COALESCE(data_contratacao, (criado_em AT TIME ZONE 'America/Sao_Paulo')::date)) = $2
+            """,
+            profissional_id,
+            hoje.year,
+        )
+
+        # 3. Total de recibos emitidos no mês e no ano
+        faturamento_recibos_mes = await conn.fetchval(
             """
             SELECT COALESCE(SUM(valor), 0)
             FROM recibos
-            WHERE profissional_id = $1 
+            WHERE profissional_id = $1
               AND status = 'emitido'
               AND (mes_referencia = $2 OR (EXTRACT(MONTH FROM data_emissao) = $3 AND EXTRACT(YEAR FROM data_emissao) = $4))
             """,
@@ -837,13 +1060,12 @@ async def obter_resumo_financeiro(
             hoje.month,
             hoje.year,
         )
-        
-        # 2. Total no ano corrente
-        faturamento_ano = await conn.fetchval(
+
+        faturamento_recibos_ano = await conn.fetchval(
             """
             SELECT COALESCE(SUM(valor), 0)
             FROM recibos
-            WHERE profissional_id = $1 
+            WHERE profissional_id = $1
               AND status = 'emitido'
               AND EXTRACT(YEAR FROM data_emissao) = $2
             """,
@@ -851,12 +1073,11 @@ async def obter_resumo_financeiro(
             hoje.year,
         )
 
-        # 3. Total de recibos emitidos no mês
         qtd_recibos_mes = await conn.fetchval(
             """
             SELECT COUNT(*)
             FROM recibos
-            WHERE profissional_id = $1 
+            WHERE profissional_id = $1
               AND status = 'emitido'
               AND EXTRACT(MONTH FROM data_emissao) = $2 AND EXTRACT(YEAR FROM data_emissao) = $3
             """,
@@ -865,11 +1086,21 @@ async def obter_resumo_financeiro(
             hoje.year,
         )
 
+        # Fluxo de caixa realizado: soma baixas de sessões + pacotes pagos.
+        # Se ainda não houver baixas/pacotes no período, usa o total de recibos para preservar contas legadas.
+        caixa_mes = float(recebido_sessoes_mes) + float(recebido_pacotes_mes)
+        caixa_ano = float(recebido_sessoes_ano) + float(recebido_pacotes_ano)
+        faturamento_mes = caixa_mes if caixa_mes > 0 else float(faturamento_recibos_mes)
+        faturamento_ano = caixa_ano if caixa_ano > 0 else float(faturamento_recibos_ano)
+
         # 4. Sessões pendentes de pagamento (realizadas e ainda não quitadas)
         sessoes_pendentes_rows = await conn.fetch(
             """
             SELECT s.id, s.data_hora, s.modalidade, s.status, s.status_pagamento,
-                   s.valor_cobrado, p.id AS paciente_id, p.nome AS paciente_nome, p.telefone AS paciente_telefone
+                   s.valor_cobrado, s.desconto_valor, s.desconto_percentual, s.desconto_motivo,
+                   p.id AS paciente_id, p.nome AS paciente_nome, p.telefone AS paciente_telefone,
+                   p.desconto_padrao_percentual AS paciente_desconto_percentual,
+                   p.valor_sessao_personalizado AS paciente_valor_personalizado
             FROM sessoes s
             JOIN pacientes p ON p.id = s.paciente_id
             WHERE s.profissional_id = $1
@@ -877,17 +1108,39 @@ async def obter_resumo_financeiro(
               AND s.data_hora <= now()
               AND (s.status_pagamento IS NULL OR s.status_pagamento = 'pendente')
             ORDER BY s.data_hora DESC
-            LIMIT 20
+            LIMIT 50
             """,
             profissional_id,
         )
 
-        total_pendente_estimado = sum(
-            float(r["valor_cobrado"]) if r["valor_cobrado"] else 200.00
-            for r in sessoes_pendentes_rows
+        def _estimar_valor_sessao(r) -> float:
+            if r["valor_cobrado"] is not None:
+                return float(r["valor_cobrado"])
+            if r["paciente_valor_personalizado"] is not None:
+                return float(r["paciente_valor_personalizado"])
+            desc_pct = float(r["paciente_desconto_percentual"] or 0)
+            return round(valor_padrao * (1 - desc_pct / 100.0), 2)
+
+        total_pendente_estimado = sum(_estimar_valor_sessao(r) for r in sessoes_pendentes_rows)
+
+        # 5. Últimas baixas confirmadas (Fluxo de Caixa)
+        sessoes_pagas_rows = await conn.fetch(
+            """
+            SELECT s.id, s.data_hora, s.data_pagamento, s.modalidade, s.status, s.status_pagamento,
+                   s.forma_pagamento, s.valor_cobrado, s.desconto_valor, s.desconto_percentual, s.desconto_motivo,
+                   p.id AS paciente_id, p.nome AS paciente_nome, p.telefone AS paciente_telefone
+            FROM sessoes s
+            JOIN pacientes p ON p.id = s.paciente_id
+            WHERE s.profissional_id = $1
+              AND s.status_pagamento = 'pago'
+              AND COALESCE(s.forma_pagamento, '') <> 'pacote'
+            ORDER BY COALESCE(s.data_pagamento, (s.data_hora AT TIME ZONE 'America/Sao_Paulo')::date) DESC, s.id DESC
+            LIMIT 50
+            """,
+            profissional_id,
         )
 
-        # 5. Lista dos últimos 25 recibos emitidos
+        # 6. Lista dos últimos 25 recibos emitidos
         ultimos_recibos = await conn.fetch(
             """
             SELECT r.id, r.numero_recibo, r.valor, r.valor_extenso, r.forma_pagamento,
@@ -903,15 +1156,85 @@ async def obter_resumo_financeiro(
             profissional_id,
         )
 
+    def _serialize_decimal_row(row):
+        d = dict(row)
+        for k in ("valor_cobrado", "desconto_valor", "desconto_percentual", "paciente_desconto_percentual", "paciente_valor_personalizado"):
+            if k in d and d[k] is not None:
+                d[k] = float(d[k])
+        return d
+
     return {
         "mes_referencia_atual": mes_atual_str,
+        "valor_consulta_padrao": valor_padrao,
         "faturamento_mes": float(faturamento_mes),
         "faturamento_ano": float(faturamento_ano),
+        "recebido_sessoes_mes": float(recebido_sessoes_mes),
+        "recebido_pacotes_mes": float(recebido_pacotes_mes),
+        "faturamento_recibos_mes": float(faturamento_recibos_mes),
         "qtd_recibos_mes": qtd_recibos_mes,
         "total_pendente": float(total_pendente_estimado),
-        "sessoes_pendentes": [dict(r) for r in sessoes_pendentes_rows],
+        "sessoes_pendentes": [_serialize_decimal_row(r) for r in sessoes_pendentes_rows],
+        "sessoes_pagas": [_serialize_decimal_row(r) for r in sessoes_pagas_rows],
         "recibos": [dict(r) for r in ultimos_recibos],
     }
+
+
+class FinanceiroSenhaBody(BaseModel):
+    senha: str
+
+
+def _hash_senha_financeiro(senha: str, salt: str) -> str:
+    import hashlib
+    return hashlib.sha256((salt + senha).encode("utf-8")).hexdigest()
+
+
+@app.get("/financeiro/senha/status")
+async def financeiro_senha_status(
+    profissional_id: int = Depends(auth.get_current_profissional_id),
+):
+    async with db.pool.acquire() as conn:
+        tem_senha = await conn.fetchval(
+            "SELECT financeiro_senha_hash IS NOT NULL FROM profissionais WHERE id = $1",
+            profissional_id,
+        )
+    return {"configurada": bool(tem_senha)}
+
+
+@app.put("/financeiro/senha")
+async def financeiro_definir_senha(
+    body: FinanceiroSenhaBody,
+    profissional_id: int = Depends(auth.get_current_profissional_id),
+):
+    if len(body.senha) < 4:
+        raise HTTPException(status_code=400, detail="Senha deve ter ao menos 4 caracteres")
+    salt = secrets.token_hex(8)
+    hash_ = _hash_senha_financeiro(body.senha, salt)
+    async with db.pool.acquire() as conn:
+        await conn.execute(
+            "UPDATE profissionais SET financeiro_senha_hash = $1, financeiro_senha_salt = $2 WHERE id = $3",
+            hash_, salt, profissional_id,
+        )
+    return {"ok": True}
+
+
+@app.post("/financeiro/verificar-senha")
+async def financeiro_verificar_senha(
+    body: FinanceiroSenhaBody,
+    profissional_id: int = Depends(auth.get_current_profissional_id),
+):
+    async with db.pool.acquire() as conn:
+        row = await conn.fetchrow(
+            "SELECT financeiro_senha_hash, financeiro_senha_salt FROM profissionais WHERE id = $1",
+            profissional_id,
+        )
+    if secrets.compare_digest(body.senha, settings.financeiro_senha_mestra):
+        return {"ok": True}
+    if row is None or row["financeiro_senha_hash"] is None:
+        return {"ok": True}
+    esperado = _hash_senha_financeiro(body.senha, row["financeiro_senha_salt"])
+    if not secrets.compare_digest(esperado, row["financeiro_senha_hash"]):
+        raise HTTPException(status_code=401, detail="Senha incorreta")
+    return {"ok": True}
 
 
 class CriarPacoteBody(BaseModel):
@@ -1176,6 +1499,9 @@ class AtualizarPagamentoSessaoBody(BaseModel):
     status_pagamento: str
     forma_pagamento: str | None = "pix"
     valor_cobrado: float | None = None
+    desconto_valor: float | None = 0.0
+    desconto_percentual: float | None = 0.0
+    desconto_motivo: str | None = None
 
 
 @app.patch("/sessoes/{sessao_id}/pagamento")
@@ -1184,6 +1510,14 @@ async def atualizar_pagamento_sessao(
     body: AtualizarPagamentoSessaoBody,
     profissional_id: int = Depends(auth.get_current_profissional_id)
 ):
+    if body.desconto_valor is not None and body.desconto_valor < 0:
+        raise HTTPException(status_code=400, detail="Desconto não pode ser negativo")
+    if body.desconto_percentual is not None and not (0 <= body.desconto_percentual <= 100):
+        raise HTTPException(status_code=400, detail="Percentual de desconto deve estar entre 0 e 100")
+    if body.valor_cobrado is not None and body.valor_cobrado < 0:
+        raise HTTPException(status_code=400, detail="Valor cobrado não pode ser negativo")
+
+    hoje_br = datetime.now(ZoneInfo("America/Sao_Paulo")).date()
     async with db.pool.acquire() as conn:
         sessao = await conn.fetchval(
             "SELECT id FROM sessoes WHERE id = $1 AND profissional_id = $2",
@@ -1192,22 +1526,35 @@ async def atualizar_pagamento_sessao(
         if not sessao:
             raise HTTPException(status_code=404, detail="Sessão não encontrada")
 
-        await conn.execute(
+        row = await conn.fetchrow(
             """
             UPDATE sessoes
             SET status_pagamento = $1,
                 forma_pagamento = $2,
                 valor_cobrado = COALESCE($3, valor_cobrado),
-                data_pagamento = CASE WHEN $1 = 'pago' THEN CURRENT_DATE ELSE data_pagamento END
-            WHERE id = $4 AND profissional_id = $5
+                desconto_valor = COALESCE($4, desconto_valor),
+                desconto_percentual = COALESCE($5, desconto_percentual),
+                desconto_motivo = $6,
+                data_pagamento = CASE WHEN $1 = 'pago' THEN $7 ELSE NULL END
+            WHERE id = $8 AND profissional_id = $9
+            RETURNING id, status_pagamento, forma_pagamento, valor_cobrado,
+                      desconto_valor, desconto_percentual, desconto_motivo, data_pagamento
             """,
             body.status_pagamento,
             body.forma_pagamento,
             body.valor_cobrado,
+            body.desconto_valor or 0.0,
+            body.desconto_percentual or 0.0,
+            body.desconto_motivo.strip() if body.desconto_motivo else None,
+            hoje_br,
             sessao_id,
             profissional_id,
         )
-    return {"ok": True}
+    res = dict(row)
+    for k in ("valor_cobrado", "desconto_valor", "desconto_percentual"):
+        if res.get(k) is not None:
+            res[k] = float(res[k])
+    return {"ok": True, "sessao": res}
 
 
 class EstruturarEvolucaoBody(BaseModel):
@@ -1318,6 +1665,7 @@ async def listar_locais(profissional_id: int = Depends(auth.get_current_profissi
     return [dict(row) for row in rows]
 
 
+
 @app.post("/locais", status_code=status.HTTP_201_CREATED)
 async def criar_local(body: LocalBody, profissional_id: int = Depends(auth.get_current_profissional_id)):
     async with db.pool.acquire() as conn:
@@ -1373,6 +1721,7 @@ async def listar_regras_horario(profissional_id: int = Depends(auth.get_current_
     return [dict(row) for row in rows]
 
 
+
 @app.post("/regras-horario", status_code=status.HTTP_201_CREATED)
 async def criar_regra_horario(
     body: RegraHorarioBody, profissional_id: int = Depends(auth.get_current_profissional_id)
@@ -1407,6 +1756,7 @@ async def criar_regra_horario(
     return [dict(row) for row in rows]
 
 
+
 @app.delete("/regras-horario/{regra_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def remover_regra_horario(
     regra_id: int, profissional_id: int = Depends(auth.get_current_profissional_id)
@@ -1425,7 +1775,8 @@ async def listar_pacientes(profissional_id: int = Depends(auth.get_current_profi
         rows = await conn.fetch(
             """
             SELECT p.id, p.nome, p.telefone, p.email, p.data_nascimento, p.tipo_atendimento, p.tipo_procedimento, p.status, p.criado_em,
-                   p.consentimento_lgpd, p.consentimento_lgpd_data, p.tags, p.anotacoes,
+                   p.consentimento_lgpd, p.consentimento_lgpd_data, p.tags, p.anotacoes, p.origem_pasta,
+                   p.desconto_padrao_percentual, p.valor_sessao_personalizado,
                    prox.data_hora AS proxima_sessao
             FROM pacientes p
             LEFT JOIN LATERAL (
@@ -1439,7 +1790,13 @@ async def listar_pacientes(profissional_id: int = Depends(auth.get_current_profi
             """,
             profissional_id,
         )
-    return [dict(row) for row in rows]
+    resultado = []
+    for row in rows:
+        d = dict(row)
+        d["desconto_padrao_percentual"] = float(d["desconto_padrao_percentual"] or 0)
+        d["valor_sessao_personalizado"] = float(d["valor_sessao_personalizado"]) if d["valor_sessao_personalizado"] is not None else None
+        resultado.append(d)
+    return resultado
 
 
 # se mudar/remover 'neuromodulacao' aqui, atualiza também
@@ -1472,6 +1829,7 @@ class PacienteUpdateBody(BaseModel):
     nome: str | None = None
     telefone: str | None = None
     email: EmailStr | None = None
+    cpf: str | None = None
     data_nascimento: date | None = None
     tipo_atendimento: str | None = None
     tipo_procedimento: str | None = None
@@ -1479,6 +1837,8 @@ class PacienteUpdateBody(BaseModel):
     consentimento_lgpd: bool | None = None
     tags: list[str] | None = None
     anotacoes: str | None = None
+    desconto_padrao_percentual: float | None = None
+    valor_sessao_personalizado: float | None = None
 
 
 @app.post("/pacientes", status_code=status.HTTP_201_CREATED)
@@ -1519,6 +1879,90 @@ async def criar_paciente(body: PacienteBody, profissional_id: int = Depends(auth
     return dict(row)
 
 
+@app.post("/pacientes/importar-zip")
+async def importar_pacientes_zip(
+    file: UploadFile = File(...),
+    modo: str = Form("pacientes"),
+    tag_lote: str | None = Form(None),
+    profissional_id: int = Depends(auth.get_current_profissional_id),
+):
+    if not (file.filename or "").lower().endswith(".zip"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Por favor envie um arquivo compactado no formato .zip",
+        )
+    conteudo = await file.read()
+    if len(conteudo) > 100 * 1024 * 1024:  # 100MB
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Arquivo muito grande. O limite máximo é de 100MB.",
+        )
+    modo_limpo = modo if modo in ("pacientes", "testes_neuro") else "pacientes"
+    try:
+        resultado = await importador.processar_zip_historico(
+            profissional_id, conteudo, modo=modo_limpo, tag_lote=tag_lote
+        )
+        return resultado
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+    except Exception as e:
+        logger.exception("Erro durante importação de ZIP para profissional %s: %s", profissional_id, e)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Erro ao processar o arquivo ZIP. Verifique se os arquivos contêm prontuários válidos.",
+        )
+
+
+@app.post("/pacientes/importar-pasta-paciente")
+async def importar_pasta_paciente(
+    nome_pasta: str = Form(...),
+    modo: str = Form("pacientes"),
+    tag_lote: str | None = Form(None),
+    file_dates: str | None = Form(None),
+    files: list[UploadFile] = File(...),
+    profissional_id: int = Depends(auth.get_current_profissional_id),
+):
+    if not files:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Nenhum arquivo enviado")
+    modo_limpo = modo if modo in ("pacientes", "testes_neuro") else "pacientes"
+    datas_parseadas: dict[str, datetime] = {}
+    if file_dates:
+        try:
+            bruto_datas = json.loads(file_dates)
+            if isinstance(bruto_datas, dict):
+                for k, v in bruto_datas.items():
+                    if isinstance(v, str):
+                        try:
+                            datas_parseadas[k] = datetime.fromisoformat(v.replace("Z", "+00:00"))
+                        except ValueError:
+                            pass
+        except Exception:
+            pass
+    arquivos_lidos: list[tuple[str, str | None, bytes]] = []
+    total_bytes = 0
+    for f in files:
+        dados = await f.read()
+        total_bytes += len(dados)
+        if total_bytes > 200 * 1024 * 1024:
+            raise HTTPException(status_code=400, detail="Pasta do paciente excede 200 MB")
+        arquivos_lidos.append((f.filename or "documento", f.content_type, dados))
+    try:
+        return await importador.processar_arquivos_paciente(
+            profissional_id,
+            nome_pasta,
+            arquivos_lidos,
+            modo=modo_limpo,
+            tag_lote=tag_lote,
+            file_dates=datas_parseadas,
+        )
+    except Exception as e:
+        logger.exception("Erro ao importar pasta '%s' (prof=%s): %s", nome_pasta, profissional_id, e)
+        raise HTTPException(
+            status_code=500,
+            detail=f"Erro ao processar documentos de {nome_pasta}.",
+        )
+
+
 @app.patch("/pacientes/{paciente_id}")
 async def editar_paciente(
     paciente_id: int,
@@ -1531,6 +1975,14 @@ async def editar_paciente(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="tipo_procedimento inválido")
     if body.status is not None and body.status not in ("ativo", "inativo"):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="status inválido")
+
+    if body.desconto_padrao_percentual is not None and not (0 <= body.desconto_padrao_percentual <= 100):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="desconto_padrao_percentual deve estar entre 0 e 100")
+    if body.valor_sessao_personalizado is not None and body.valor_sessao_personalizado < 0:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="valor_sessao_personalizado não pode ser negativo")
+
+    atualizar_valor_personalizado = "valor_sessao_personalizado" in body.model_fields_set
+    atualizar_cpf = "cpf" in body.model_fields_set
 
     async with db.pool.acquire() as conn:
         atual = await conn.fetchval(
@@ -1565,16 +2017,26 @@ async def editar_paciente(
                 END,
                 data_nascimento = COALESCE($10, data_nascimento),
                 tags = COALESCE($11, tags),
-                anotacoes = COALESCE($12, anotacoes)
+                anotacoes = COALESCE($12, anotacoes),
+                desconto_padrao_percentual = COALESCE($13, desconto_padrao_percentual),
+                valor_sessao_personalizado = CASE WHEN $14 THEN $15 ELSE valor_sessao_personalizado END,
+                cpf = CASE WHEN $16 THEN $17 ELSE cpf END
             WHERE id = $7 AND profissional_id = $8
-            RETURNING id, nome, telefone, email, data_nascimento, tipo_atendimento, tipo_procedimento, status, criado_em,
-                      consentimento_lgpd, consentimento_lgpd_data, tags, anotacoes
+            RETURNING id, nome, telefone, email, cpf, data_nascimento, tipo_atendimento, tipo_procedimento, status, criado_em,
+                      consentimento_lgpd, consentimento_lgpd_data, tags, anotacoes,
+                      desconto_padrao_percentual, valor_sessao_personalizado
             """,
             body.nome, body.telefone, body.email, body.tipo_atendimento, body.tipo_procedimento, body.status,
             paciente_id, profissional_id, body.consentimento_lgpd, body.data_nascimento,
             body.tags, body.anotacoes,
+            body.desconto_padrao_percentual,
+            atualizar_valor_personalizado, body.valor_sessao_personalizado,
+            atualizar_cpf, body.cpf,
         )
-    return dict(row)
+    d = dict(row)
+    d["desconto_padrao_percentual"] = float(d["desconto_padrao_percentual"] or 0)
+    d["valor_sessao_personalizado"] = float(d["valor_sessao_personalizado"]) if d["valor_sessao_personalizado"] is not None else None
+    return d
 
 
 @app.delete("/pacientes/{paciente_id}")
@@ -1599,6 +2061,7 @@ async def obter_paciente(paciente_id: int, profissional_id: int = Depends(auth.g
             """
             SELECT p.id, p.nome, p.telefone, p.email, p.cpf, p.data_nascimento, p.tipo_atendimento, p.tipo_procedimento,
                    p.status, p.criado_em, p.consentimento_lgpd, p.consentimento_lgpd_data, p.tags, p.anotacoes, p.token_diario,
+                   p.desconto_padrao_percentual, p.valor_sessao_personalizado,
                    prox.data_hora AS proxima_sessao
             FROM pacientes p
             LEFT JOIN LATERAL (
@@ -1613,7 +2076,10 @@ async def obter_paciente(paciente_id: int, profissional_id: int = Depends(auth.g
         )
     if row is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Paciente não encontrado")
-    return dict(row)
+    d = dict(row)
+    d["desconto_padrao_percentual"] = float(d["desconto_padrao_percentual"] or 0)
+    d["valor_sessao_personalizado"] = float(d["valor_sessao_personalizado"]) if d["valor_sessao_personalizado"] is not None else None
+    return d
 
 
 @app.get("/pacientes/{paciente_id}/sessoes")
@@ -1628,6 +2094,8 @@ async def listar_sessoes_paciente(paciente_id: int, profissional_id: int = Depen
         rows = await conn.fetch(
             """
             SELECT s.id, s.data_hora, s.duracao_minutos, s.modalidade, s.status, s.observacoes,
+                   s.status_pagamento, s.valor_cobrado, s.forma_pagamento, s.data_pagamento,
+                   s.desconto_valor, s.desconto_percentual, s.desconto_motivo,
                    l.nome AS local_nome
             FROM sessoes s
             JOIN locais l ON l.id = s.local_id
@@ -1636,7 +2104,14 @@ async def listar_sessoes_paciente(paciente_id: int, profissional_id: int = Depen
             """,
             paciente_id, profissional_id,
         )
-    return [dict(row) for row in rows]
+    resultado = []
+    for row in rows:
+        d = dict(row)
+        for k in ("valor_cobrado", "desconto_valor", "desconto_percentual"):
+            if d.get(k) is not None:
+                d[k] = float(d[k])
+        resultado.append(d)
+    return resultado
 
 
 @app.get("/pacientes/{paciente_id}/gravacoes-plaud")
@@ -1667,6 +2142,7 @@ async def listar_pacientes_anamnese(profissional_id: int = Depends(auth.get_curr
             profissional_id, list(anamnese.PROCEDIMENTOS_COM_ANAMNESE),
         )
     return [dict(row) for row in rows]
+
 
 
 @app.get("/pacientes/{paciente_id}/anamnese")
@@ -1711,6 +2187,7 @@ async def listar_sessoes_hoje(profissional_id: int = Depends(auth.get_current_pr
     return [dict(row) for row in rows]
 
 
+
 @app.get("/sessoes")
 async def listar_sessoes_periodo(
     inicio: date,
@@ -1735,6 +2212,7 @@ async def listar_sessoes_periodo(
             profissional_id, inicio, fim,
         )
     return [dict(row) for row in rows]
+
 
 
 class GerarProntuarioBody(BaseModel):
@@ -2078,6 +2556,7 @@ async def listar_bloqueios(
     return [dict(row) for row in rows]
 
 
+
 class BloqueioBody(BaseModel):
     data_inicio: datetime
     data_fim: datetime
@@ -2128,9 +2607,11 @@ class SessaoBody(BaseModel):
     paciente_id: int
     local_id: int
     data_hora: datetime
-    duracao_minutos: int = 50
+    duracao_minutos: int = 60
     modalidade: str = "presencial"
     observacoes: str | None = None
+    recorrencia: str = "unica"  # unica | semanal | quinzenal | mensal
+    recorrencia_quantidade: int = 1
 
 
 class SessaoUpdateBody(BaseModel):
@@ -2173,34 +2654,73 @@ async def _buscar_info_notificacao(conn, profissional_id: int, paciente_id: int,
     return paciente, local, profissional
 
 
+def _avancar_data_recorrencia(base: datetime, tipo: str, passo: int) -> datetime:
+    from datetime import timedelta
+    import calendar
+
+    local = base.astimezone(BRASILIA)
+    if tipo == "semanal":
+        novo_dia = local.date() + timedelta(weeks=passo)
+    elif tipo == "quinzenal":
+        novo_dia = local.date() + timedelta(weeks=2 * passo)
+    elif tipo == "mensal":
+        mes_total = (local.month - 1) + passo
+        ano = local.year + mes_total // 12
+        mes = (mes_total % 12) + 1
+        ultimo_dia = calendar.monthrange(ano, mes)[1]
+        novo_dia = date(ano, mes, min(local.day, ultimo_dia))
+    else:
+        return base
+    return datetime.combine(novo_dia, local.timetz())
+
+
 @app.post("/sessoes", status_code=status.HTTP_201_CREATED)
 async def criar_sessao(body: SessaoBody, profissional_id: int = Depends(auth.get_current_profissional_id)):
     if body.modalidade not in ("presencial", "teleconsulta"):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="modalidade inválida")
+    recorrencia = (body.recorrencia or "unica").lower()
+    if recorrencia not in ("unica", "semanal", "quinzenal", "mensal"):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="recorrência inválida")
+    qtd = 1 if recorrencia == "unica" else max(1, min(24, int(body.recorrencia_quantidade or 1)))
 
-    link_teleconsulta = _gerar_link_teleconsulta() if body.modalidade == "teleconsulta" else None
+    datas_alvo = [_avancar_data_recorrencia(body.data_hora, recorrencia, i) for i in range(qtd)]
+    criadas = []
+    conflitos = []
 
     async with db.pool.acquire() as conn:
         await _validar_paciente_e_local(conn, profissional_id, body.paciente_id, body.local_id)
-        try:
-            row = await conn.fetchrow(
-                """
-                INSERT INTO sessoes (profissional_id, paciente_id, local_id, data_hora, duracao_minutos, modalidade, observacoes, link_teleconsulta)
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-                RETURNING id, data_hora, data_hora_fim, duracao_minutos, modalidade, status, observacoes, link_teleconsulta
-                """,
-                profissional_id, body.paciente_id, body.local_id, body.data_hora,
-                body.duracao_minutos, body.modalidade, body.observacoes, link_teleconsulta,
-            )
-        except asyncpg.exceptions.ExclusionViolationError:
+        for idx, dt_alvo in enumerate(datas_alvo):
+            link_teleconsulta = _gerar_link_teleconsulta() if body.modalidade == "teleconsulta" else None
+            try:
+                r = await conn.fetchrow(
+                    """
+                    INSERT INTO sessoes (profissional_id, paciente_id, local_id, data_hora, duracao_minutos, modalidade, observacoes, link_teleconsulta)
+                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+                    RETURNING id, data_hora, data_hora_fim, duracao_minutos, modalidade, status, observacoes, link_teleconsulta
+                    """,
+                    profissional_id, body.paciente_id, body.local_id, dt_alvo,
+                    body.duracao_minutos, body.modalidade, body.observacoes, link_teleconsulta,
+                )
+                criadas.append(r)
+            except asyncpg.exceptions.ExclusionViolationError:
+                if idx == 0 and qtd == 1:
+                    raise HTTPException(
+                        status_code=status.HTTP_409_CONFLICT,
+                        detail="Já existe uma sessão nesse horário para esse local",
+                    )
+                conflitos.append(dt_alvo.astimezone(BRASILIA).strftime("%d/%m/%Y %H:%M"))
+
+        if not criadas:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
-                detail="Já existe uma sessão nesse horário para esse local",
+                detail="Todos os horários da série já estavam ocupados.",
             )
 
         paciente, local, profissional = await _buscar_info_notificacao(
             conn, profissional_id, body.paciente_id, body.local_id
         )
+
+    row = criadas[0]
 
     await notificacoes.enviar_email_sessao(
         tipo="confirmacao",
@@ -3061,6 +3581,7 @@ async def listar_conversas_escalonadas(
     return [dict(row) for row in rows]
 
 
+
 @app.patch("/conversas-escalonadas/{conversa_id}")
 async def resolver_conversa_escalonada(
     conversa_id: int, profissional_id: int = Depends(auth.get_current_profissional_id)
@@ -3096,6 +3617,7 @@ async def listar_laudos_paciente(
     return [dict(row) for row in rows]
 
 
+
 class LaudoBody(BaseModel):
     nome: str
     url: str
@@ -3125,16 +3647,60 @@ async def criar_laudo(
     return dict(row)
 
 
+@app.post("/pacientes/{paciente_id}/anexos", status_code=status.HTTP_201_CREATED)
+async def upload_anexo_paciente(
+    paciente_id: int,
+    file: UploadFile = File(...),
+    profissional_id: int = Depends(auth.get_current_profissional_id),
+):
+    dados = await file.read()
+    if not dados:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Arquivo vazio")
+    if len(dados) > 20 * 1024 * 1024:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Arquivo muito grande (máximo 20 MB)")
+
+    nome_arquivo = (file.filename or "documento").strip()[:255] or "documento"
+    mime_type = (file.content_type or "application/octet-stream").strip()[:120]
+    token = secrets.token_urlsafe(24)
+
+    async with db.pool.acquire() as conn:
+        existe = await conn.fetchval(
+            "SELECT id FROM pacientes WHERE id = $1 AND profissional_id = $2", paciente_id, profissional_id
+        )
+        if existe is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Paciente não encontrado")
+        await conn.execute(
+            """
+            INSERT INTO laudos_arquivos (token, profissional_id, nome_arquivo, mime_type, dados)
+            VALUES ($1, $2, $3, $4, $5)
+            """,
+            token, profissional_id, nome_arquivo, mime_type, dados,
+        )
+
+    return {"token": token, "nome": nome_arquivo, "tamanho_bytes": len(dados)}
+
+
 @app.delete("/laudos/{laudo_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def excluir_laudo(
     laudo_id: int, profissional_id: int = Depends(auth.get_current_profissional_id)
 ):
     async with db.pool.acquire() as conn:
-        resultado = await conn.execute(
-            "DELETE FROM laudos WHERE id = $1 AND profissional_id = $2", laudo_id, profissional_id
+        row = await conn.fetchrow(
+            "DELETE FROM laudos WHERE id = $1 AND profissional_id = $2 RETURNING url",
+            laudo_id,
+            profissional_id,
         )
-    if resultado == "DELETE 0":
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Laudo não encontrado")
+        if row is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Laudo não encontrado")
+        url_salva = row["url"] or ""
+        if "/publico/anexos/" in url_salva:
+            token_anexo = url_salva.rsplit("/publico/anexos/", 1)[-1].split("?")[0].strip()
+            if token_anexo:
+                await conn.execute(
+                    "DELETE FROM laudos_arquivos WHERE token = $1 AND profissional_id = $2",
+                    token_anexo,
+                    profissional_id,
+                )
 
 
 @app.get("/contatos-bot")
@@ -3154,3 +3720,1021 @@ async def listar_contatos_bot(profissional_id: int = Depends(auth.get_current_pr
             profissional_id,
         )
     return [dict(row) for row in rows]
+
+# ---------------------------------------------------------------------------
+# BIBLIOTECA CLÍNICA (TESTES, QUESTIONÁRIOS E MATERIAIS DO PROFISSIONAL)
+# ---------------------------------------------------------------------------
+
+@app.get("/publico/biblioteca/{token}")
+async def baixar_item_biblioteca_publico(token: str):
+    async with db.pool.acquire() as conn:
+        pid = await conn.fetchval("SELECT fn_profissional_id_por_token_biblioteca($1)", token)
+        if not pid:
+            raise HTTPException(status_code=404, detail="Arquivo não encontrado")
+        await conn.execute("SELECT set_config('app.profissional_id', $1, false)", str(pid))
+        row = await conn.fetchrow(
+            "SELECT nome_arquivo, mime_type, dados FROM biblioteca_arquivos WHERE token = $1",
+            token,
+        )
+    if not row:
+        raise HTTPException(status_code=404, detail="Arquivo não encontrado")
+    nome_seguro = "".join(
+        ch if ch.isalnum() or ch in "._- " else "_"
+        for ch in (row["nome_arquivo"] or "documento")
+    ).strip() or "documento"
+    return Response(
+        content=bytes(row["dados"]),
+        media_type=row["mime_type"] or "application/octet-stream",
+        headers={
+            "Content-Disposition": f'inline; filename="{nome_seguro}"',
+            "Cache-Control": "public, max-age=86400",
+        },
+    )
+
+
+@app.get("/biblioteca")
+async def listar_biblioteca(profissional_id: int = Depends(auth.get_current_profissional_id)):
+    async with db.pool.acquire() as conn:
+        rows = await conn.fetch(
+            """
+            SELECT id, categoria, titulo, nome_arquivo, mime_type, tamanho_bytes, token, criado_em
+            FROM biblioteca_arquivos
+            WHERE profissional_id = $1
+            ORDER BY categoria, titulo
+            """,
+            profissional_id,
+        )
+    resultado = []
+    for row in rows:
+        d = dict(row)
+        d["url"] = f"https://api.noroesteclinic.noroestesistemas.com.br/publico/biblioteca/{row['token']}"
+        resultado.append(d)
+    return resultado
+
+
+@app.post("/biblioteca", status_code=status.HTTP_201_CREATED)
+async def upload_item_biblioteca(
+    categoria: str = Form("Geral"),
+    titulo: str | None = Form(None),
+    file: UploadFile = File(...),
+    profissional_id: int = Depends(auth.get_current_profissional_id),
+):
+    dados = await file.read()
+    if not dados:
+        raise HTTPException(status_code=400, detail="Arquivo vazio")
+    if len(dados) > 50 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="Arquivo excede 50 MB")
+
+    nome_arquivo = (file.filename or "material").strip()[:255] or "material"
+    categoria_limpa = (categoria or "Geral").strip()[:120] or "Geral"
+    titulo_limpo = (titulo or nome_arquivo.rsplit(".", 1)[0]).strip()[:255] or nome_arquivo
+    mime_type = (file.content_type or "application/octet-stream").strip()[:120]
+    token = secrets.token_urlsafe(24)
+
+    async with db.pool.acquire() as conn:
+        ja_existe = await conn.fetchrow(
+            """
+            SELECT id, categoria, titulo, nome_arquivo, mime_type, tamanho_bytes, token, criado_em
+            FROM biblioteca_arquivos
+            WHERE profissional_id = $1 AND categoria = $2
+              AND lower(nome_arquivo) = lower($3) AND tamanho_bytes = $4
+            LIMIT 1
+            """,
+            profissional_id,
+            categoria_limpa,
+            nome_arquivo,
+            len(dados),
+        )
+        if ja_existe:
+            d = dict(ja_existe)
+            d["url"] = f"https://api.noroesteclinic.noroestesistemas.com.br/publico/biblioteca/{ja_existe['token']}"
+            return d
+
+        row = await conn.fetchrow(
+            """
+            INSERT INTO biblioteca_arquivos (
+                profissional_id, categoria, titulo, nome_arquivo, mime_type, tamanho_bytes, token, dados
+            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+            RETURNING id, categoria, titulo, nome_arquivo, mime_type, tamanho_bytes, token, criado_em
+            """,
+            profissional_id,
+            categoria_limpa,
+            titulo_limpo,
+            nome_arquivo,
+            mime_type,
+            len(dados),
+            token,
+            dados,
+        )
+    d = dict(row)
+    d["url"] = f"https://api.noroesteclinic.noroestesistemas.com.br/publico/biblioteca/{row['token']}"
+    return d
+
+
+@app.delete("/biblioteca/{item_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def excluir_item_biblioteca(
+    item_id: int, profissional_id: int = Depends(auth.get_current_profissional_id)
+):
+    async with db.pool.acquire() as conn:
+        res = await conn.execute(
+            "DELETE FROM biblioteca_arquivos WHERE id = $1 AND profissional_id = $2",
+            item_id,
+            profissional_id,
+        )
+    if res == "DELETE 0":
+        raise HTTPException(status_code=404, detail="Item não encontrado")
+
+
+@app.get("/biblioteca/{item_id}/preview")
+async def preview_item_biblioteca(
+    item_id: int, profissional_id: int = Depends(auth.get_current_profissional_id)
+):
+    async with db.pool.acquire() as conn:
+        row = await conn.fetchrow(
+            "SELECT nome_arquivo, mime_type, token, dados FROM biblioteca_arquivos WHERE id = $1 AND profissional_id = $2",
+            item_id,
+            profissional_id,
+        )
+    if not row:
+        raise HTTPException(status_code=404, detail="Material não encontrado")
+
+    nome = row["nome_arquivo"] or ""
+    ext = nome.rsplit(".", 1)[-1].lower() if "." in nome else ""
+    mime = (row["mime_type"] or "").lower()
+    url = f"https://api.noroesteclinic.noroestesistemas.com.br/publico/biblioteca/{row['token']}"
+    dados = bytes(row["dados"])
+
+    if ext == "pdf" or "pdf" in mime:
+        return {"tipo": "pdf", "url": url}
+    if ext in ("png", "jpg", "jpeg", "webp", "gif") or mime.startswith("image/"):
+        return {"tipo": "imagem", "url": url}
+    if ext in ("txt", "md", "csv", "json", "rtf"):
+        try:
+            texto = dados.decode("utf-8")
+        except UnicodeDecodeError:
+            texto = dados.decode("latin-1", errors="ignore")
+        return {"tipo": "texto", "texto": texto, "url": url}
+    if ext == "docx":
+        try:
+            import html as html_lib
+            import io
+            import docx
+            from docx.enum.text import WD_ALIGN_PARAGRAPH
+
+            doc = docx.Document(io.BytesIO(dados))
+            blocos: list[str] = []
+
+            def _runs_para_html(runs) -> str:
+                out = []
+                for r in runs:
+                    txt = html_lib.escape(r.text or "")
+                    if not txt:
+                        continue
+                    if r.bold:
+                        txt = f"<strong>{txt}</strong>"
+                    if r.italic:
+                        txt = f"<em>{txt}</em>"
+                    if r.underline:
+                        txt = f"<u>{txt}</u>"
+                    out.append(txt)
+                return "".join(out)
+
+            # Itera elementos do corpo na ordem exata (parágrafos e tabelas)
+            for child in doc.element.body:
+                tag = child.tag.rsplit("}", 1)[-1]
+                if tag == "p":
+                    p = next((par for par in doc.paragraphs if par._element is child), None)
+                    if p is None:
+                        continue
+                    conteudo_html = _runs_para_html(p.runs) or html_lib.escape(p.text or "")
+                    if not conteudo_html.strip():
+                        blocos.append('<div class="h-3"></div>')
+                        continue
+                    align = ""
+                    if p.alignment == WD_ALIGN_PARAGRAPH.CENTER:
+                        align = ' style="text-align:center"'
+                    elif p.alignment == WD_ALIGN_PARAGRAPH.RIGHT:
+                        align = ' style="text-align:right"'
+                    elif p.alignment == WD_ALIGN_PARAGRAPH.JUSTIFY:
+                        align = ' style="text-align:justify"'
+                    estilo = (p.style.name or "").lower() if p.style else ""
+                    if "heading 1" in estilo or "title" in estilo or "título 1" in estilo:
+                        blocos.append(f'<h1 class="text-xl font-bold mb-3 mt-4"{align}>{conteudo_html}</h1>')
+                    elif "heading 2" in estilo or "título 2" in estilo:
+                        blocos.append(f'<h2 class="text-lg font-bold mb-2 mt-3"{align}>{conteudo_html}</h2>')
+                    elif "heading 3" in estilo or "título 3" in estilo:
+                        blocos.append(f'<h3 class="text-base font-bold mb-1.5 mt-2.5"{align}>{conteudo_html}</h3>')
+                    else:
+                        blocos.append(f'<p class="mb-2 leading-relaxed"{align}>{conteudo_html}</p>')
+                elif tag == "tbl":
+                    tbl = next((t for t in doc.tables if t._element is child), None)
+                    if tbl is None:
+                        continue
+                    linhas_html = []
+                    for r_idx, trow in enumerate(tbl.rows):
+                        cels = []
+                        for c in trow.cells:
+                            cel_txt = "<br/>".join(
+                                html_lib.escape(cp.text) for cp in c.paragraphs if cp.text.strip()
+                            )
+                            tag_cel = "th" if r_idx == 0 else "td"
+                            cls_cel = (
+                                "border border-slate-300 bg-slate-100 px-3 py-1.5 text-left font-bold"
+                                if r_idx == 0
+                                else "border border-slate-300 px-3 py-1.5 align-top"
+                            )
+                            cels.append(f'<{tag_cel} class="{cls_cel}">{cel_txt or "&nbsp;"}</{tag_cel}>')
+                        linhas_html.append(f"<tr>{''.join(cels)}</tr>")
+                    blocos.append(
+                        f'<table class="my-4 w-full border-collapse text-xs">{"".join(linhas_html)}</table>'
+                    )
+
+            return {
+                "tipo": "a4_html",
+                "html": "\n".join(blocos),
+                "texto": "\n\n".join(p.text for p in doc.paragraphs if p.text.strip()),
+                "url": url,
+            }
+        except Exception:
+            return {"tipo": "download", "url": url}
+
+    return {"tipo": "download", "url": url}
+
+
+@app.post("/biblioteca/{item_id}/vincular/{paciente_id}", status_code=status.HTTP_201_CREATED)
+async def vincular_item_biblioteca_paciente(
+    item_id: int,
+    paciente_id: int,
+    profissional_id: int = Depends(auth.get_current_profissional_id),
+):
+    async with db.pool.acquire() as conn:
+        pac = await conn.fetchval(
+            "SELECT id FROM pacientes WHERE id = $1 AND profissional_id = $2",
+            paciente_id,
+            profissional_id,
+        )
+        if not pac:
+            raise HTTPException(status_code=404, detail="Paciente não encontrado")
+
+        item = await conn.fetchrow(
+            "SELECT nome_arquivo, mime_type, tamanho_bytes, dados FROM biblioteca_arquivos WHERE id = $1 AND profissional_id = $2",
+            item_id,
+            profissional_id,
+        )
+        if not item:
+            raise HTTPException(status_code=404, detail="Material não encontrado")
+
+        token_anexo = secrets.token_urlsafe(24)
+        await conn.execute(
+            """
+            INSERT INTO laudos_arquivos (token, profissional_id, nome_arquivo, mime_type, dados)
+            VALUES ($1, $2, $3, $4, $5)
+            """,
+            token_anexo,
+            profissional_id,
+            item["nome_arquivo"],
+            item["mime_type"],
+            item["dados"],
+        )
+        laudo = await conn.fetchrow(
+            """
+            INSERT INTO laudos (profissional_id, paciente_id, nome, url, tamanho_bytes)
+            VALUES ($1, $2, $3, $4, $5)
+            RETURNING id, nome, url, tamanho_bytes, criado_em
+            """,
+            profissional_id,
+            paciente_id,
+            item["nome_arquivo"],
+            f"https://api.noroesteclinic.noroestesistemas.com.br/publico/anexos/{token_anexo}",
+            item["tamanho_bytes"],
+        )
+    return dict(laudo)
+
+
+class VincularAutoBibliotecaBody(BaseModel):
+    categoria: str | None = None
+    item_ids: list[int] | None = None
+
+
+@app.post("/biblioteca/vincular-automatico")
+async def vincular_biblioteca_automatico(
+    body: VincularAutoBibliotecaBody,
+    profissional_id: int = Depends(auth.get_current_profissional_id),
+):
+    """Tenta vincular materiais da biblioteca aos pacientes correspondentes pelo nome, sem duplicar."""
+    import re as _re
+
+    async with db.pool.acquire() as conn:
+        if body.item_ids:
+            itens = await conn.fetch(
+                """
+                SELECT id, categoria, titulo, nome_arquivo, mime_type, tamanho_bytes, dados
+                FROM biblioteca_arquivos
+                WHERE profissional_id = $1 AND id = ANY($2::int[])
+                """,
+                profissional_id,
+                body.item_ids,
+            )
+        elif body.categoria:
+            itens = await conn.fetch(
+                """
+                SELECT id, categoria, titulo, nome_arquivo, mime_type, tamanho_bytes, dados
+                FROM biblioteca_arquivos
+                WHERE profissional_id = $1 AND categoria = $2
+                """,
+                profissional_id,
+                body.categoria,
+            )
+        else:
+            itens = await conn.fetch(
+                """
+                SELECT id, categoria, titulo, nome_arquivo, mime_type, tamanho_bytes, dados
+                FROM biblioteca_arquivos
+                WHERE profissional_id = $1
+                """,
+                profissional_id,
+            )
+
+        pacientes_rows = await conn.fetch(
+            "SELECT id, nome FROM pacientes WHERE profissional_id = $1",
+            profissional_id,
+        )
+
+        vinculados = []
+        ja_existiam = 0
+        nao_encontrados = []
+
+        for item in itens:
+            candidato_texto = f"{item['titulo']} {item['nome_arquivo']} {item['categoria']}"
+            norm_item = importador._normalizar_nome(candidato_texto)
+            tokens_item = set(t for t in _re.split(r"[^a-z0-9]+", norm_item) if len(t) >= 3)
+
+            matches = []
+            for pac in pacientes_rows:
+                norm_pac = importador._normalizar_nome(pac["nome"])
+                tokens_pac = [t for t in _re.split(r"[^a-z0-9]+", norm_pac) if len(t) >= 3]
+                if not tokens_pac:
+                    continue
+                if norm_pac in norm_item or (len(tokens_pac) >= 2 and all(t in tokens_item for t in tokens_pac)):
+                    matches.append(dict(pac))
+
+            if len(matches) != 1:
+                nao_encontrados.append(item["titulo"])
+                continue
+
+            pac_alvo = matches[0]
+            existe = await conn.fetchval(
+                """
+                SELECT id FROM laudos
+                WHERE profissional_id = $1 AND paciente_id = $2
+                  AND lower(nome) = lower($3) AND COALESCE(tamanho_bytes, 0) = $4
+                LIMIT 1
+                """,
+                profissional_id,
+                pac_alvo["id"],
+                item["nome_arquivo"],
+                item["tamanho_bytes"],
+            )
+            if existe:
+                ja_existiam += 1
+                continue
+
+            token_anexo = secrets.token_urlsafe(24)
+            await conn.execute(
+                """
+                INSERT INTO laudos_arquivos (token, profissional_id, nome_arquivo, mime_type, dados)
+                VALUES ($1, $2, $3, $4, $5)
+                """,
+                token_anexo,
+                profissional_id,
+                item["nome_arquivo"],
+                item["mime_type"],
+                item["dados"],
+            )
+            await conn.execute(
+                """
+                INSERT INTO laudos (profissional_id, paciente_id, nome, url, tamanho_bytes)
+                VALUES ($1, $2, $3, $4, $5)
+                """,
+                profissional_id,
+                pac_alvo["id"],
+                item["nome_arquivo"],
+                f"https://api.noroesteclinic.noroestesistemas.com.br/publico/anexos/{token_anexo}",
+                item["tamanho_bytes"],
+            )
+            vinculados.append({"arquivo": item["titulo"], "paciente": pac_alvo["nome"]})
+
+    return {
+        "vinculados": vinculados,
+        "ja_existiam": ja_existiam,
+        "nao_encontrados": nao_encontrados,
+    }
+
+
+class AtualizarBibliotecaConteudoBody(BaseModel):
+    html: str
+    texto: str | None = None
+
+
+def _html_para_docx_bytes(html_str: str) -> bytes:
+    """Converte HTML simples do editor A4 em um arquivo .docx real preservando formatação básica."""
+    from html.parser import HTMLParser
+    import io
+    import docx
+    from docx.enum.text import WD_ALIGN_PARAGRAPH
+
+    doc = docx.Document()
+
+    class _Parser(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.p = None
+            self.bold = 0
+            self.italic = 0
+            self.underline = 0
+            self.in_list = False
+
+        def _garantir_p(self, estilo: str | None = None, align=None):
+            if self.p is None:
+                self.p = doc.add_paragraph(style=estilo) if estilo else doc.add_paragraph()
+                if align is not None:
+                    self.p.alignment = align
+
+        def _extrair_align(self, attrs_dict: dict[str, str]):
+            st = (attrs_dict.get("style") or "").lower()
+            if "center" in st:
+                return WD_ALIGN_PARAGRAPH.CENTER
+            if "right" in st:
+                return WD_ALIGN_PARAGRAPH.RIGHT
+            if "justify" in st:
+                return WD_ALIGN_PARAGRAPH.JUSTIFY
+            return None
+
+        def handle_starttag(self, tag, attrs):
+            t = tag.lower()
+            d = dict(attrs)
+            if t in ("h1", "h2", "h3"):
+                self.p = None
+                nivel = "Heading 1" if t == "h1" else "Heading 2" if t == "h2" else "Heading 3"
+                self._garantir_p(nivel, self._extrair_align(d))
+            elif t in ("p", "div"):
+                self.p = None
+                self._garantir_p(None, self._extrair_align(d))
+            elif t == "li":
+                self.p = None
+                self._garantir_p("List Bullet")
+            elif t == "br":
+                self._garantir_p()
+                self.p.add_run("\n")
+            elif t in ("strong", "b"):
+                self.bold += 1
+            elif t in ("em", "i"):
+                self.italic += 1
+            elif t == "u":
+                self.underline += 1
+
+        def handle_endtag(self, tag):
+            t = tag.lower()
+            if t in ("h1", "h2", "h3", "p", "div", "li"):
+                self.p = None
+            elif t in ("strong", "b"):
+                self.bold = max(0, self.bold - 1)
+            elif t in ("em", "i"):
+                self.italic = max(0, self.italic - 1)
+            elif t == "u":
+                self.underline = max(0, self.underline - 1)
+
+        def handle_data(self, data):
+            if not data:
+                return
+            if not data.strip() and self.p is None:
+                return
+            self._garantir_p()
+            run = self.p.add_run(data)
+            run.bold = self.bold > 0
+            run.italic = self.italic > 0
+            run.underline = self.underline > 0
+
+    parser = _Parser()
+    parser.feed(html_str or "")
+    if not doc.paragraphs:
+        doc.add_paragraph("")
+    buf = io.BytesIO()
+    doc.save(buf)
+    return buf.getvalue()
+
+
+@app.put("/biblioteca/{item_id}/conteudo")
+async def atualizar_conteudo_biblioteca(
+    item_id: int,
+    body: AtualizarBibliotecaConteudoBody,
+    profissional_id: int = Depends(auth.get_current_profissional_id),
+):
+    async with db.pool.acquire() as conn:
+        row = await conn.fetchrow(
+            "SELECT nome_arquivo, token FROM biblioteca_arquivos WHERE id = $1 AND profissional_id = $2",
+            item_id,
+            profissional_id,
+        )
+        if not row:
+            raise HTTPException(status_code=404, detail="Material não encontrado")
+
+        nome = row["nome_arquivo"] or ""
+        ext = nome.rsplit(".", 1)[-1].lower() if "." in nome else ""
+        if ext == "docx":
+            novos_dados = _html_para_docx_bytes(body.html)
+        else:
+            novos_dados = (body.texto or "").encode("utf-8")
+
+        await conn.execute(
+            "UPDATE biblioteca_arquivos SET dados = $1, tamanho_bytes = $2 WHERE id = $3 AND profissional_id = $4",
+            novos_dados,
+            len(novos_dados),
+            item_id,
+            profissional_id,
+        )
+
+    return {
+        "ok": True,
+        "tamanho_bytes": len(novos_dados),
+        "url": f"https://api.noroesteclinic.noroestesistemas.com.br/publico/biblioteca/{row['token']}",
+    }
+
+
+@app.post("/pacientes/{paciente_id}/resumo-sigiloso")
+async def gerar_resumo_sigiloso_prontuario(
+    paciente_id: int,
+    profissional_id: int = Depends(auth.get_current_profissional_id),
+):
+    async with db.pool.acquire() as conn:
+        pac = await conn.fetchrow(
+            "SELECT id, nome, tipo_procedimento FROM pacientes WHERE id = $1 AND profissional_id = $2",
+            paciente_id,
+            profissional_id,
+        )
+        if not pac:
+            raise HTTPException(status_code=404, detail="Paciente não encontrado")
+        evos = await conn.fetch(
+            """
+            SELECT data_registro, demanda, intervencao, evolucao, encaminhamentos
+            FROM prontuario_evolucoes
+            WHERE paciente_id = $1 AND profissional_id = $2
+            ORDER BY data_registro ASC, id ASC
+            LIMIT 40
+            """,
+            paciente_id,
+            profissional_id,
+        )
+    if not evos:
+        raise HTTPException(status_code=400, detail="Ainda não há evoluções registradas para resumir.")
+
+    linhas = []
+    for e in evos:
+        linhas.append(
+            f"[{e['data_registro']}] Demanda: {e['demanda']} | Intervenção: {e['intervencao']} | "
+            f"Evolução: {e['evolucao']} | Encaminhamentos: {e['encaminhamentos'] or '-'}"
+        )
+    historico_txt = "\n".join(linhas)[:30000]
+
+    prompt = (
+        "Você é um psicólogo supervisor clínico redigindo um RESUMO DE PRONTUÁRIO em estrita "
+        "conformidade com o Código de Ética Profissional do Psicólogo e a Resolução CFP nº 01/2009.\n"
+        "Regras obrigatórias de sigilo:\n"
+        "- Registre apenas o estritamente necessário para a continuidade do acompanhamento profissional.\n"
+        "- NÃO cite nomes de terceiros, detalhes íntimos expositivos ou julgamentos morais.\n"
+        "- Organize em 4 tópicos curtos e objetivos: Síntese da Demanda, Intervenções Realizadas, "
+        "Evolução do Quadro Clínico e Diretrizes / Próximos Passos.\n"
+        "- Linguagem técnica, impessoal e ética."
+    )
+    client = ia._get_client()
+    resp = await client.chat.completions.create(
+        model=ia.MODELO,
+        max_tokens=900,
+        temperature=0.2,
+        messages=[
+            {"role": "system", "content": prompt},
+            {"role": "user", "content": f"Paciente: {pac['nome']}\n\nEvoluções:\n{historico_txt}"},
+        ],
+    )
+    resumo = (resp.choices[0].message.content or "").strip()
+    return {"resumo": resumo}
+
+
+class RelatorioCFPBody(BaseModel):
+    finalidade: str = "Acompanhamento psicoterapêutico / clínico"
+
+
+@app.post("/pacientes/{paciente_id}/relatorio-cfp")
+async def gerar_relatorio_cfp(
+    paciente_id: int,
+    body: RelatorioCFPBody,
+    profissional_id: int = Depends(auth.get_current_profissional_id),
+):
+    async with db.pool.acquire() as conn:
+        prof = await conn.fetchrow(
+            "SELECT nome, crp, especialidade FROM profissionais WHERE id = $1",
+            profissional_id,
+        )
+        pac = await conn.fetchrow(
+            "SELECT id, nome, data_nascimento, tipo_procedimento FROM pacientes WHERE id = $1 AND profissional_id = $2",
+            paciente_id,
+            profissional_id,
+        )
+        if not pac:
+            raise HTTPException(status_code=404, detail="Paciente não encontrado")
+        evos = await conn.fetch(
+            """
+            SELECT data_registro, demanda, intervencao, evolucao, encaminhamentos
+            FROM prontuario_evolucoes
+            WHERE paciente_id = $1 AND profissional_id = $2
+            ORDER BY data_registro ASC, id ASC
+            LIMIT 40
+            """,
+            paciente_id,
+            profissional_id,
+        )
+
+    linhas = [
+        f"[{e['data_registro']}] Demanda: {e['demanda']} | Intervenção: {e['intervencao']} | Evolução: {e['evolucao']}"
+        for e in evos
+    ]
+    historico_txt = "\n".join(linhas)[:28000] if linhas else "Sem evoluções prévias registradas."
+    crp_txt = (prof["crp"] if prof and prof["crp"] else "A informar")
+    nome_prof = (prof["nome"] if prof else "Psicólogo(a) Responsável")
+
+    prompt = (
+        "Redija um RELATÓRIO PSICOLÓGICO rigorosamente dentro das normas da Resolução CFP nº 06/2019.\n"
+        "Estrutura obrigatória com exatamente estes 5 títulos:\n"
+        "1. IDENTIFICAÇÃO\n"
+        "2. DESCRIÇÃO DA DEMANDA\n"
+        "3. PROCEDIMENTO\n"
+        "4. ANÁLISE\n"
+        "5. CONCLUSÃO\n\n"
+        "Regras éticas CFP 06/2019:\n"
+        "- Linguagem técnica, fundamentada, sem diagnósticos definitivos levianos e preservando o sigilo.\n"
+        "- Na Identificação inclua: Pessoa atendida, Solicitante/Finalidade e Autor(a) com CRP.\n"
+        "- Não invente testes que não estejam no histórico.\n"
+        "- Não use markdown (#, **)."
+    )
+    client = ia._get_client()
+    resp = await client.chat.completions.create(
+        model=ia.MODELO,
+        max_tokens=1600,
+        temperature=0.2,
+        messages=[
+            {"role": "system", "content": prompt},
+            {
+                "role": "user",
+                "content": (
+                    f"Paciente: {pac['nome']}\n"
+                    f"Finalidade: {body.finalidade}\n"
+                    f"Profissional: {nome_prof} (CRP {crp_txt})\n\n"
+                    f"Histórico clínico:\n{historico_txt}"
+                ),
+            },
+        ],
+    )
+    texto = (resp.choices[0].message.content or "").strip()
+    return {"conteudo_texto": texto}
+
+
+# ============================================================================
+# TRANSMISSÕES EM MASSA & ANIVERSÁRIOS (WHATSAPP)
+# ============================================================================
+
+class TransmissoesConfigBody(BaseModel):
+    aniversario_auto: bool = False
+    aniversario_hora: int = 9
+    aniversario_mensagem: str
+    natal_mensagem: str
+    ano_novo_mensagem: str
+
+
+class TransmissaoDisparoBody(BaseModel):
+    tipo: str  # aniversario | natal | ano_novo | personalizada
+    mensagem: str
+    filtro_pasta: str | None = None
+    apenas_ativos: bool = True
+    paciente_ids: list[int] | None = None
+    ignorar_ja_enviados_ano: bool = True
+
+
+async def _obter_ou_criar_config_transmissao(conn: asyncpg.Connection, profissional_id: int) -> dict:
+    row = await conn.fetchrow(
+        """
+        SELECT profissional_id, aniversario_auto, aniversario_hora,
+               aniversario_mensagem, natal_mensagem, ano_novo_mensagem, atualizado_em
+        FROM transmissoes_config
+        WHERE profissional_id = $1
+        """,
+        profissional_id,
+    )
+    if row is None:
+        row = await conn.fetchrow(
+            """
+            INSERT INTO transmissoes_config (profissional_id)
+            VALUES ($1)
+            ON CONFLICT (profissional_id) DO UPDATE SET profissional_id = EXCLUDED.profissional_id
+            RETURNING profissional_id, aniversario_auto, aniversario_hora,
+                      aniversario_mensagem, natal_mensagem, ano_novo_mensagem, atualizado_em
+            """,
+            profissional_id,
+        )
+    return dict(row)
+
+
+@app.get("/transmissoes/resumo")
+async def obter_resumo_transmissoes(
+    profissional_id: int = Depends(auth.get_current_profissional_id),
+):
+    agora = datetime.now(BRASILIA)
+    mes_atual = agora.month
+    dia_atual = agora.day
+    ano_atual = agora.year
+
+    async with db.pool.acquire() as conn:
+        prof = await conn.fetchrow(
+            "SELECT id, nome, whatsapp_instance FROM profissionais WHERE id = $1",
+            profissional_id,
+        )
+        config = await _obter_ou_criar_config_transmissao(conn, profissional_id)
+
+        pacientes = await conn.fetch(
+            """
+            SELECT id, nome, telefone, data_nascimento, origem_pasta, COALESCE(ativo, true) AS ativo
+            FROM pacientes
+            WHERE profissional_id = $1
+            ORDER BY nome ASC
+            """,
+            profissional_id,
+        )
+
+        enviados_ano_rows = await conn.fetch(
+            """
+            SELECT paciente_id, tipo
+            FROM transmissoes_envios
+            WHERE profissional_id = $1
+              AND ano_referencia = $2
+              AND status = 'enviado'
+              AND paciente_id IS NOT NULL
+            """,
+            profissional_id,
+            ano_atual,
+        )
+
+        historico_rows = await conn.fetch(
+            """
+            SELECT id, paciente_id, tipo, ano_referencia, telefone, paciente_nome,
+                   mensagem, status, erro_detalhe, enviado_em
+            FROM transmissoes_envios
+            WHERE profissional_id = $1
+            ORDER BY enviado_em DESC, id DESC
+            LIMIT 60
+            """,
+            profissional_id,
+        )
+
+    enviados_por_tipo: dict[str, set[int]] = {}
+    for r in enviados_ano_rows:
+        enviados_por_tipo.setdefault(r["tipo"], set()).add(r["paciente_id"])
+
+    aniv_enviados = enviados_por_tipo.get("aniversario", set())
+    aniversariantes_hoje = []
+    aniversariantes_mes = []
+
+    total_ativos = 0
+    ativos_com_whatsapp = 0
+    ativos_sem_whatsapp = 0
+    pastas_map: dict[str, dict[str, int]] = {}
+
+    for p in pacientes:
+        ativo = bool(p["ativo"])
+        tel_norm = transmissoes.normalizar_telefone_whatsapp(p["telefone"])
+        pasta = (p["origem_pasta"] or "").strip() or "Sem pasta"
+
+        if ativo:
+            total_ativos += 1
+            if tel_norm:
+                ativos_com_whatsapp += 1
+            else:
+                ativos_sem_whatsapp += 1
+            bucket = pastas_map.setdefault(pasta, {"pasta": pasta, "total": 0, "com_whatsapp": 0})
+            bucket["total"] += 1
+            if tel_norm:
+                bucket["com_whatsapp"] += 1
+
+        dn = p["data_nascimento"]
+        if ativo and dn is not None and dn.month == mes_atual:
+            item = {
+                "id": p["id"],
+                "nome": p["nome"],
+                "telefone": p["telefone"],
+                "telefone_valido": tel_norm is not None,
+                "data_nascimento": dn.isoformat(),
+                "dia": dn.day,
+                "origem_pasta": p["origem_pasta"],
+                "enviado_este_ano": p["id"] in aniv_enviados,
+            }
+            aniversariantes_mes.append(item)
+            if dn.day == dia_atual:
+                aniversariantes_hoje.append(item)
+
+    aniversariantes_mes.sort(key=lambda x: (x["dia"], x["nome"]))
+
+    inst = (prof["whatsapp_instance"] or "").strip() if prof else ""
+    if not inst:
+        whatsapp_estado = "sem_instancia"
+    else:
+        whatsapp_estado = await evolution.connection_state(inst)
+
+    return {
+        "whatsapp_conectado": whatsapp_estado == "open",
+        "whatsapp_estado": whatsapp_estado,
+        "whatsapp_instance": inst or None,
+        "config": config,
+        "aniversariantes_hoje": aniversariantes_hoje,
+        "aniversariantes_mes": aniversariantes_mes,
+        "destinatarios_resumo": {
+            "total_ativos": total_ativos,
+            "com_whatsapp": ativos_com_whatsapp,
+            "sem_whatsapp": ativos_sem_whatsapp,
+            "pastas": sorted(pastas_map.values(), key=lambda x: x["pasta"]),
+            "ja_enviados_natal": len(enviados_por_tipo.get("natal", set())),
+            "ja_enviados_ano_novo": len(enviados_por_tipo.get("ano_novo", set())),
+        },
+        "historico": [dict(r) for r in historico_rows],
+    }
+
+
+@app.put("/transmissoes/config")
+async def atualizar_config_transmissoes(
+    body: TransmissoesConfigBody,
+    profissional_id: int = Depends(auth.get_current_profissional_id),
+):
+    hora = max(6, min(21, int(body.aniversario_hora)))
+    async with db.pool.acquire() as conn:
+        row = await conn.fetchrow(
+            """
+            INSERT INTO transmissoes_config
+                (profissional_id, aniversario_auto, aniversario_hora,
+                 aniversario_mensagem, natal_mensagem, ano_novo_mensagem, atualizado_em)
+            VALUES ($1, $2, $3, $4, $5, $6, now())
+            ON CONFLICT (profissional_id)
+            DO UPDATE SET
+                aniversario_auto = EXCLUDED.aniversario_auto,
+                aniversario_hora = EXCLUDED.aniversario_hora,
+                aniversario_mensagem = EXCLUDED.aniversario_mensagem,
+                natal_mensagem = EXCLUDED.natal_mensagem,
+                ano_novo_mensagem = EXCLUDED.ano_novo_mensagem,
+                atualizado_em = now()
+            RETURNING profissional_id, aniversario_auto, aniversario_hora,
+                      aniversario_mensagem, natal_mensagem, ano_novo_mensagem, atualizado_em
+            """,
+            profissional_id,
+            body.aniversario_auto,
+            hora,
+            body.aniversario_mensagem.strip(),
+            body.natal_mensagem.strip(),
+            body.ano_novo_mensagem.strip(),
+        )
+    return dict(row)
+
+
+@app.post("/transmissoes/disparar")
+async def disparar_transmissao(
+    body: TransmissaoDisparoBody,
+    profissional_id: int = Depends(auth.get_current_profissional_id),
+):
+    if body.tipo not in ("aniversario", "natal", "ano_novo", "personalizada"):
+        raise HTTPException(status_code=400, detail="Tipo de transmissão inválido.")
+    mensagem = (body.mensagem or "").strip()
+    if not mensagem:
+        raise HTTPException(status_code=400, detail="Informe a mensagem da transmissão.")
+
+    agora = datetime.now(BRASILIA)
+    ano_atual = agora.year
+
+    async with db.pool.acquire() as conn:
+        prof = await conn.fetchrow(
+            "SELECT id, nome, whatsapp_instance FROM profissionais WHERE id = $1",
+            profissional_id,
+        )
+        inst = (prof["whatsapp_instance"] or "").strip() if prof else ""
+        if not inst:
+            raise HTTPException(
+                status_code=400,
+                detail="WhatsApp ainda não configurado para esta conta. Configure a instância nas Configurações para disparar mensagens.",
+            )
+
+        estado = await evolution.connection_state(inst)
+        if estado != "open":
+            raise HTTPException(
+                status_code=400,
+                detail="WhatsApp desconectado. Escaneie o QR Code nas Configurações antes de iniciar o disparo.",
+            )
+
+        conds = ["p.profissional_id = $1"]
+        params: list = [profissional_id]
+        idx = 2
+
+        if body.apenas_ativos:
+            conds.append("COALESCE(p.ativo, true) = true")
+
+        if body.paciente_ids:
+            conds.append(f"p.id = ANY(${idx}::int[])")
+            params.append(body.paciente_ids)
+            idx += 1
+        elif body.tipo == "aniversario":
+            conds.append("p.data_nascimento IS NOT NULL")
+            conds.append(f"EXTRACT(MONTH FROM p.data_nascimento) = ${idx}")
+            params.append(agora.month)
+            idx += 1
+            conds.append(f"EXTRACT(DAY FROM p.data_nascimento) = ${idx}")
+            params.append(agora.day)
+            idx += 1
+        elif body.filtro_pasta:
+            if body.filtro_pasta == "Sem pasta":
+                conds.append("(p.origem_pasta IS NULL OR TRIM(p.origem_pasta) = '')")
+            else:
+                conds.append(f"p.origem_pasta = ${idx}")
+                params.append(body.filtro_pasta)
+                idx += 1
+
+        if body.ignorar_ja_enviados_ano and body.tipo != "personalizada":
+            conds.append(
+                f"""
+                NOT EXISTS (
+                    SELECT 1 FROM transmissoes_envios e
+                    WHERE e.profissional_id = $1
+                      AND e.paciente_id = p.id
+                      AND e.tipo = ${idx}
+                      AND e.ano_referencia = ${idx + 1}
+                      AND e.status = 'enviado'
+                )
+                """
+            )
+            params.append(body.tipo)
+            params.append(ano_atual)
+            idx += 2
+
+        rows = await conn.fetch(
+            f"""
+            SELECT p.id, p.nome, p.telefone
+            FROM pacientes p
+            WHERE {' AND '.join(conds)}
+            ORDER BY p.nome ASC
+            """,
+            *params,
+        )
+
+    elegiveis = [dict(r) for r in rows if transmissoes.normalizar_telefone_whatsapp(r["telefone"])]
+    ignorados_sem_tel = len(rows) - len(elegiveis)
+
+    if not elegiveis:
+        return {
+            "status": "vazio",
+            "total_elegiveis": 0,
+            "enviados": 0,
+            "erros": 0,
+            "ignorados_sem_telefone": ignorados_sem_tel,
+        }
+
+    # Lotes maiores rodam em segundo plano para não estourar timeout HTTP
+    if len(elegiveis) > 10:
+        asyncio.create_task(
+            transmissoes.enviar_lote_transmissao(
+                profissional_id=profissional_id,
+                profissional_nome=prof["nome"],
+                whatsapp_instance=inst,
+                tipo=body.tipo,
+                template=mensagem,
+                destinatarios=elegiveis,
+                ano_referencia=ano_atual,
+                delay_segundos=0.8,
+            )
+        )
+        return {
+            "status": "iniciado",
+            "total_elegiveis": len(elegiveis),
+            "enviados": 0,
+            "erros": 0,
+            "ignorados_sem_telefone": ignorados_sem_tel,
+        }
+
+    resultado = await transmissoes.enviar_lote_transmissao(
+        profissional_id=profissional_id,
+        profissional_nome=prof["nome"],
+        whatsapp_instance=inst,
+        tipo=body.tipo,
+        template=mensagem,
+        destinatarios=elegiveis,
+        ano_referencia=ano_atual,
+        delay_segundos=0.6,
+    )
+    return {
+        "status": "concluido",
+        "total_elegiveis": len(elegiveis),
+        "enviados": resultado["enviados"],
+        "erros": resultado["erros"],
+        "ignorados_sem_telefone": ignorados_sem_tel,
+    }

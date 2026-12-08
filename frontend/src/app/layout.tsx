@@ -30,14 +30,15 @@ const jakarta = Plus_Jakarta_Sans({
 });
 
 export const metadata: Metadata = {
-  title: "Consultório Psicologia",
-  description: "Painel de agendamento e gestão do consultório",
+  title: "Noroeste Clinic",
+  description: "Prontuários CFP, agendamento inteligente, financeiro e IA para psicólogos",
   appleWebApp: {
     capable: true,
     statusBarStyle: "default",
-    title: "Consultório Psicologia",
+    title: "Noroeste Clinic",
   },
   icons: {
+    icon: "/favicon.ico",
     apple: "/apple-touch-icon.png",
   },
 };

@@ -5,14 +5,16 @@ import { usePathname } from "next/navigation";
 import { useClerk } from "@clerk/nextjs";
 import { useEffect, useState } from "react";
 import {
+  BookOpen,
   Calendar,
-  CircleDollarSign,
   Home,
   LogOut,
   Grid2x2 as MaisIcon,
+  Megaphone,
   Mic,
   Settings,
   Users,
+  Wrench,
   X,
 } from "lucide-react";
 import type { Profissional } from "@/lib/api";
@@ -28,11 +30,13 @@ const ITENS = [
   { href: "/", label: "Início", Icon: Home },
   { href: "/agenda", label: "Agenda", Icon: Calendar },
   { href: "/pacientes", label: "Pacientes", Icon: Users },
-  { href: "/financeiro", label: "Dinheiro", Icon: CircleDollarSign },
+  { href: "/financeiro", label: "Instrumentos", Icon: Wrench },
 ];
 
 const ITENS_MAIS = [
   { href: "/plaud", label: "Plaud", Icon: Mic },
+  { href: "/biblioteca", label: "Biblioteca", Icon: BookOpen },
+  { href: "/transmissoes", label: "Transmissões", Icon: Megaphone },
   { href: "/configuracoes", label: "Configurações", Icon: Settings },
 ];
 

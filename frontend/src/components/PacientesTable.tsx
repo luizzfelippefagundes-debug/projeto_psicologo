@@ -3,11 +3,54 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { Check, Pencil, Search } from "lucide-react";
+import {
+  ArrowUpRight,
+  CalendarCheck2,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  FolderKanban,
+  Pencil,
+  Search,
+  SlidersHorizontal,
+  Upload,
+  UserCheck2,
+  Users,
+  X,
+} from "lucide-react";
+
+const AVATAR_TONS = [
+  "bg-sky-500/12 text-sky-700 dark:text-sky-300",
+  "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300",
+  "bg-violet-500/12 text-violet-700 dark:text-violet-300",
+  "bg-amber-500/12 text-amber-700 dark:text-amber-300",
+  "bg-rose-500/12 text-rose-700 dark:text-rose-300",
+  "bg-indigo-500/12 text-indigo-700 dark:text-indigo-300",
+];
+
+function tomAvatar(id: number): string {
+  return AVATAR_TONS[Math.abs(id) % AVATAR_TONS.length];
+}
+
+function classeSeloOrigem(origem: string): string {
+  const o = origem.toLowerCase();
+  if (o.includes("particular")) {
+    return "border-sky-500/30 bg-sky-500/15 text-sky-800 dark:text-sky-300";
+  }
+  if (o.includes("economic") || o.includes("unimed") || o.includes("plano") || o.includes("saúde")) {
+    return "border-emerald-500/30 bg-emerald-500/15 text-emerald-800 dark:text-emerald-300";
+  }
+  if (o.includes("não atendo") || o.includes("inativo") || o.includes("antigo")) {
+    return "border-slate-300 bg-slate-200/80 text-slate-700 dark:border-white/15 dark:bg-white/10 dark:text-slate-300";
+  }
+  return "border-border bg-accent-soft text-accent-dark";
+}
 import { Modal } from "@/components/Modal";
+import { ModalImportarHistorico } from "@/components/ModalImportarHistorico";
 import { Select } from "@/components/Select";
 import {
   formatDataHoraBrasilia,
+  formatTelefoneExibicao,
   iniciais,
   labelProcedimento,
   PROCEDIMENTOS,
@@ -69,7 +112,7 @@ function ContatosCard({
   onCadastrar: (contato: ContatoBot) => void;
 }) {
   return (
-    <div className="rounded-2xl border border-border bg-card shadow-[0_8px_24px_var(--color-shadow)]">
+      <div className="rounded-2xl border border-border bg-card shadow-[0_8px_24px_var(--color-shadow)]">
       <div className="border-b border-border p-6">
         <h2 className="text-[16px] font-bold">Conversaram mas não agendaram</h2>
         <p className="mt-1 text-[13px] text-muted">
@@ -160,7 +203,7 @@ function AnamnesesCard({
   onVer: (id: number) => void;
 }) {
   return (
-    <div className="rounded-2xl border border-border bg-card shadow-[0_8px_24px_var(--color-shadow)]">
+      <div className="rounded-2xl border border-border bg-card shadow-[0_8px_24px_var(--color-shadow)]">
       <div className="border-b border-border p-6">
         <h2 className="text-[16px] font-bold">Anamneses de tDCS</h2>
         <p className="mt-1 text-[13px] text-muted">
@@ -288,182 +331,495 @@ function PacientesCard({
   onSelecionar: (paciente: Paciente) => void;
   onEditar: (paciente: Paciente) => void;
 }) {
+  const [origemFiltro, setOrigemFiltro] = useState<string>("__todas__");
+  const [statusFiltro, setStatusFiltro] = useState<"todos" | "ativo" | "inativo">("todos");
+  const [procFiltro, setProcFiltro] = useState<string>("__todos__");
   const [tagFiltro, setTagFiltro] = useState<string | null>(null);
+  const [filtrosAbertos, setFiltrosAbertos] = useState(false);
+  const [pagina, setPagina] = useState(1);
+  const POR_PAGINA = 40;
+
+  const origensDisponiveis = Array.from(
+    new Set(pacientes.map((p) => (p.origem_pasta || "").trim()).filter(Boolean))
+  ).sort((a, b) => a.localeCompare(b, "pt-BR"));
+  const temSemOrigem = pacientes.some((p) => !(p.origem_pasta || "").trim());
+
+  const procedimentosDisponiveis = Array.from(
+    new Set(pacientes.map((p) => (p.tipo_procedimento || "").trim()).filter(Boolean))
+  ).sort();
 
   const todasTags = Array.from(
     new Set(pacientes.flatMap((p) => p.tags ?? []))
-  ).sort();
+  ).sort((a, b) => a.localeCompare(b, "pt-BR"));
 
+  const termo = busca.trim().toLowerCase();
   const filtrados = pacientes.filter((p) => {
-    const matchNome = p.nome.toLowerCase().includes(busca.toLowerCase());
+    const matchBusca =
+      !termo ||
+      p.nome.toLowerCase().includes(termo) ||
+      (p.telefone || "").toLowerCase().includes(termo) ||
+      (p.origem_pasta || "").toLowerCase().includes(termo) ||
+      (p.tags ?? []).some((t) => t.toLowerCase().includes(termo));
+
+    const origemAtual = (p.origem_pasta || "").trim();
+    const matchOrigem =
+      origemFiltro === "__todas__" ||
+      (origemFiltro === "__sem__" ? !origemAtual : origemAtual === origemFiltro);
+
+    const matchStatus = statusFiltro === "todos" || p.status === statusFiltro;
+    const matchProc = procFiltro === "__todos__" || (p.tipo_procedimento || "") === procFiltro;
     const matchTag = tagFiltro === null || (p.tags ?? []).includes(tagFiltro);
-    return matchNome && matchTag;
+
+    return matchBusca && matchOrigem && matchStatus && matchProc && matchTag;
   });
 
+  const qtdFiltrosExtras =
+    (statusFiltro !== "todos" ? 1 : 0) +
+    (procFiltro !== "__todos__" ? 1 : 0) +
+    (tagFiltro !== null ? 1 : 0);
+
+  const temFiltroAtivo =
+    Boolean(termo) || origemFiltro !== "__todas__" || qtdFiltrosExtras > 0;
+
+  useEffect(() => {
+    setPagina(1);
+  }, [termo, origemFiltro, statusFiltro, procFiltro, tagFiltro]);
+
+  const totalPaginas = Math.max(1, Math.ceil(filtrados.length / POR_PAGINA));
+  const paginaAtual = Math.min(pagina, totalPaginas);
+  const paginados = filtrados.slice((paginaAtual - 1) * POR_PAGINA, paginaAtual * POR_PAGINA);
+
+  function limparFiltros() {
+    onBuscaChange("");
+    setOrigemFiltro("__todas__");
+    setStatusFiltro("todos");
+    setProcFiltro("__todos__");
+    setTagFiltro(null);
+  }
+
+  const totalAtivos = pacientes.filter((p) => p.status === "ativo").length;
+  const totalInativos = pacientes.length - totalAtivos;
+  const totalComSessao = pacientes.filter((p) => Boolean(p.proxima_sessao)).length;
+  const totalPastas = origensDisponiveis.length;
+
   return (
-    <div className="rounded-2xl border border-border bg-card shadow-[0_8px_24px_var(--color-shadow)]">
-      <div className="flex flex-col gap-3 border-b border-border p-6 sm:flex-row sm:items-center sm:justify-between">
-        <h2 className="text-[16px] font-bold">Todos os pacientes</h2>
-        <div className="flex items-center gap-2 rounded-xl border border-border bg-accent-soft px-3 py-2 text-[14px]">
-          <Search className="h-4 w-4 shrink-0 text-muted" strokeWidth={2} />
-          <input
-            type="text"
-            value={busca}
-            onChange={(e) => onBuscaChange(e.target.value)}
-            placeholder="Buscar paciente..."
-            className="w-full bg-transparent outline-none placeholder:text-muted"
-          />
+    <div className="space-y-5">
+      {/* Faixa de KPIs clicáveis (Cockpit Executivo) */}
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <button
+          type="button"
+          onClick={() => {
+            limparFiltros();
+          }}
+          className={`flex items-center justify-between rounded-2xl border p-4 text-left transition-all hover:-translate-y-0.5 ${
+            !temFiltroAtivo
+              ? "border-fg/25 bg-card shadow-[0_6px_20px_var(--color-shadow)]"
+              : "border-border bg-card/80 hover:border-fg/20"
+          }`}
+        >
+          <div>
+            <div className="text-[11.5px] font-bold uppercase tracking-wider text-muted">
+              Total cadastrados
+            </div>
+            <div className="mt-1 text-2xl font-extrabold tabular-nums text-fg">
+              {pacientes.length}
+            </div>
+          </div>
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-accent-soft text-accent-dark">
+            <Users className="h-5 w-5" />
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() =>
+            setStatusFiltro((s) => (s === "todos" ? "ativo" : s === "ativo" ? "inativo" : "todos"))
+          }
+          className={`flex items-center justify-between rounded-2xl border p-4 text-left transition-all hover:-translate-y-0.5 ${
+            statusFiltro !== "todos"
+              ? "border-emerald-500/40 bg-emerald-500/5 shadow-[0_6px_20px_var(--color-shadow)]"
+              : "border-border bg-card/80 hover:border-fg/20"
+          }`}
+        >
+          <div>
+            <div className="text-[11.5px] font-bold uppercase tracking-wider text-muted">
+              Ativos / Inativos
+            </div>
+            <div className="mt-1 flex items-baseline gap-2">
+              <span className="text-2xl font-extrabold tabular-nums text-fg">{totalAtivos}</span>
+              <span className="text-xs font-bold text-muted">/ {totalInativos} inativos</span>
+            </div>
+          </div>
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-500/12 text-emerald-600 dark:text-emerald-400">
+            <UserCheck2 className="h-5 w-5" />
+          </div>
+        </button>
+
+        <div className="flex items-center justify-between rounded-2xl border border-border bg-card/80 p-4">
+          <div>
+            <div className="text-[11.5px] font-bold uppercase tracking-wider text-muted">
+              Com sessão agendada
+            </div>
+            <div className="mt-1 text-2xl font-extrabold tabular-nums text-fg">
+              {totalComSessao}
+            </div>
+          </div>
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-sky-500/12 text-sky-600 dark:text-sky-400">
+            <CalendarCheck2 className="h-5 w-5" />
+          </div>
+        </div>
+
+        <div className="flex items-center justify-between rounded-2xl border border-border bg-card/80 p-4">
+          <div>
+            <div className="text-[11.5px] font-bold uppercase tracking-wider text-muted">
+              Pastas / Convênios
+            </div>
+            <div className="mt-1 text-2xl font-extrabold tabular-nums text-fg">
+              {totalPastas}
+            </div>
+          </div>
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-violet-500/12 text-violet-600 dark:text-violet-400">
+            <FolderKanban className="h-5 w-5" />
+          </div>
         </div>
       </div>
-      {todasTags.length > 0 && (
-        <div className="flex flex-wrap gap-2 border-b border-border px-6 py-3">
-          <button
-            type="button"
-            onClick={() => setTagFiltro(null)}
-            className={`rounded-full px-3 py-1 text-[12px] font-bold transition-colors ${
-              tagFiltro === null
-                ? "bg-accent text-white"
-                : "bg-accent-soft text-muted hover:text-fg"
-            }`}
-          >
-            Todas
-          </button>
-          {todasTags.map((tag) => (
-            <button
-              key={tag}
-              type="button"
-              onClick={() => setTagFiltro(tagFiltro === tag ? null : tag)}
-              className={`rounded-full px-3 py-1 text-[12px] font-bold transition-colors ${
-                tagFiltro === tag
-                  ? "bg-accent text-white"
-                  : "bg-accent-soft text-muted hover:text-fg"
-              }`}
-            >
-              {tag}
-            </button>
-          ))}
-        </div>
-      )}
 
-      {filtrados.length === 0 ? (
-        <p className="px-6 py-8 text-center text-[14px] text-muted">Nenhum paciente encontrado.</p>
-      ) : (
-        <>
-          {/* Lista em cards no celular — tabela some espremida em telas pequenas */}
-          <ul className="flex flex-col md:hidden">
-            {filtrados.map((p) => (
-              <li key={p.id} className="border-b border-border last:border-0">
+      <div className="rounded-2xl border border-border bg-card shadow-[0_8px_24px_var(--color-shadow)]">
+      <div className="flex flex-col gap-4 border-b border-border p-5 sm:p-6">
+        {/* Linha principal: Título + Busca + Botão Filtros */}
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-center gap-2.5">
+            <h2 className="text-[16px] font-bold text-fg">Todos os pacientes</h2>
+            <span className="rounded-full bg-accent-soft px-2.5 py-0.5 text-[12px] font-bold text-accent-dark">
+              {temFiltroAtivo ? `${filtrados.length} de ${pacientes.length}` : pacientes.length}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <div className="flex min-w-0 flex-1 items-center gap-2 rounded-xl border border-border bg-accent-soft/60 px-3 py-2 text-[14px] sm:w-[260px] sm:flex-initial">
+              <Search className="h-4 w-4 shrink-0 text-muted" strokeWidth={2} />
+              <input
+                type="text"
+                value={busca}
+                onChange={(e) => onBuscaChange(e.target.value)}
+                placeholder="Buscar nome, selo ou tag..."
+                className="w-full bg-transparent outline-none placeholder:text-muted"
+              />
+              {busca && (
                 <button
                   type="button"
-                  onClick={() => onSelecionar(p)}
-                  className="flex w-full items-center gap-3 px-5 py-4 text-left active:bg-accent-soft/40"
+                  onClick={() => onBuscaChange("")}
+                  aria-label="Limpar busca"
+                  className="text-muted hover:text-fg"
                 >
-                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-accent-soft text-[13.5px] font-extrabold text-accent-dark">
-                    {iniciais(p.nome)}
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate text-[14.5px] font-bold">{p.nome}</div>
-                    <div className="truncate text-[12.5px] text-muted">
-                      {p.telefone} · {labelProcedimento(p.tipo_procedimento)}
-                    </div>
-                    {(p.tags ?? []).length > 0 && (
-                      <div className="mt-1 flex flex-wrap gap-1">
-                        {p.tags.map((tag) => (
-                          <span
-                            key={tag}
-                            className="rounded-full bg-accent-soft px-2 py-0.5 text-[10.5px] font-bold text-accent-dark"
-                          >
-                            {tag}
-                          </span>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                  <span
-                    className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-bold ${
-                      p.status === "ativo"
-                        ? "bg-accent-soft text-accent-dark"
-                        : "bg-black/5 text-muted"
-                    }`}
-                  >
-                    {p.status === "ativo" ? "Ativo" : "Inativo"}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onEditar(p);
-                    }}
-                    aria-label="Editar paciente"
-                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-muted hover:bg-accent-soft hover:text-fg"
-                  >
-                    <Pencil className="h-3.5 w-3.5" strokeWidth={2.25} />
-                  </button>
+                  <X className="h-3.5 w-3.5" />
                 </button>
-              </li>
-            ))}
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setFiltrosAbertos((v) => !v)}
+              className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl border px-3 py-2 text-[13px] font-bold transition ${
+                filtrosAbertos || qtdFiltrosExtras > 0
+                  ? "border-accent bg-accent-soft text-accent-dark"
+                  : "border-border bg-card text-fg hover:bg-accent-soft/60"
+              }`}
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+              <span>Filtros</span>
+              {qtdFiltrosExtras > 0 && (
+                <span className="flex h-4 min-w-4 items-center justify-center rounded-full bg-accent px-1 text-[10px] font-extrabold text-white">
+                  {qtdFiltrosExtras}
+                </span>
+              )}
+            </button>
+          </div>
+        </div>
+
+        {/* Painel expansível de filtros avançados (não polui quando fechado) */}
+        {filtrosAbertos && (
+          <div className="grid grid-cols-1 gap-3 rounded-xl border border-border bg-sidebar/60 p-3.5 sm:grid-cols-3">
+            <div>
+              <div className="mb-1 text-[11px] font-bold uppercase tracking-wider text-muted">
+                Status
+              </div>
+              <Select
+                value={statusFiltro}
+                onChange={(v) => setStatusFiltro(v as "todos" | "ativo" | "inativo")}
+                options={[
+                  { value: "todos", label: "Todos status" },
+                  { value: "ativo", label: "Somente ativos" },
+                  { value: "inativo", label: "Somente inativos" },
+                ]}
+              />
+            </div>
+
+            <div>
+              <div className="mb-1 text-[11px] font-bold uppercase tracking-wider text-muted">
+                Procedimento
+              </div>
+              <Select
+                value={procFiltro}
+                onChange={(v) => setProcFiltro(v)}
+                options={[
+                  { value: "__todos__", label: "Todos procedimentos" },
+                  ...procedimentosDisponiveis.map((proc) => ({
+                    value: proc,
+                    label: labelProcedimento(proc),
+                  })),
+                ]}
+              />
+            </div>
+
+            <div>
+              <div className="mb-1 text-[11px] font-bold uppercase tracking-wider text-muted">
+                Tag clínica
+              </div>
+              <Select
+                value={tagFiltro ?? "__todas__"}
+                onChange={(v) => setTagFiltro(v === "__todas__" ? null : v)}
+                options={[
+                  { value: "__todas__", label: "Todas as tags" },
+                  ...todasTags.map((t) => ({ value: t, label: t })),
+                ]}
+              />
+            </div>
+          </div>
+        )}
+
+        {/* Chips rápidos de Selo / Pasta de Origem */}
+        {origensDisponiveis.length > 0 && (
+          <div className="flex items-center gap-2 overflow-x-auto pb-0.5 [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden">
+            <button
+              type="button"
+              onClick={() => setOrigemFiltro("__todas__")}
+              className={`shrink-0 rounded-full px-3 py-1 text-[12px] font-bold transition ${
+                origemFiltro === "__todas__"
+                  ? "bg-accent text-white"
+                  : "border border-border bg-sidebar text-muted hover:bg-accent-soft hover:text-fg"
+              }`}
+            >
+              Todos ({pacientes.length})
+            </button>
+            {origensDisponiveis.map((origem) => {
+              const qtd = pacientes.filter((p) => (p.origem_pasta || "").trim() === origem).length;
+              const ativo = origemFiltro === origem;
+              return (
+                <button
+                  key={origem}
+                  type="button"
+                  onClick={() => setOrigemFiltro(ativo ? "__todas__" : origem)}
+                  className={`shrink-0 rounded-full px-3 py-1 text-[12px] font-bold transition ${
+                    ativo
+                      ? "bg-accent text-white"
+                      : "border border-border bg-card text-fg hover:bg-accent-soft"
+                  }`}
+                >
+                  {origem} ({qtd})
+                </button>
+              );
+            })}
+            {temSemOrigem && (
+              <button
+                type="button"
+                onClick={() => setOrigemFiltro(origemFiltro === "__sem__" ? "__todas__" : "__sem__")}
+                className={`shrink-0 rounded-full px-3 py-1 text-[12px] font-bold transition ${
+                  origemFiltro === "__sem__"
+                    ? "bg-accent text-white"
+                    : "border border-border bg-sidebar text-muted hover:bg-accent-soft hover:text-fg"
+                }`}
+              >
+                Sem selo ({pacientes.filter((p) => !(p.origem_pasta || "").trim()).length})
+              </button>
+            )}
+            {temFiltroAtivo && (
+              <button
+                type="button"
+                onClick={limparFiltros}
+                className="ml-auto shrink-0 text-[12px] font-semibold text-muted underline hover:text-fg"
+              >
+                Limpar tudo
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+
+      {filtrados.length === 0 ? (
+        <p className="px-6 py-10 text-center text-[14px] text-muted">Nenhum paciente encontrado.</p>
+      ) : (
+        <>
+          {/* Lista em cards no celular */}
+          <ul className="flex flex-col md:hidden">
+            {paginados.map((p) => {
+              const telFormatado = formatTelefoneExibicao(p.telefone);
+              const temDesconto =
+                (p.desconto_padrao_percentual ?? 0) > 0 || p.valor_sessao_personalizado != null;
+              return (
+                <li key={p.id} className="border-b border-border last:border-0">
+                  <div
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => onSelecionar(p)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        onSelecionar(p);
+                      }
+                    }}
+                    className="flex w-full cursor-pointer items-center gap-3 px-4 py-3.5 text-left active:bg-accent-soft/40"
+                  >
+                    <div className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-[13.5px] font-extrabold ${tomAvatar(p.id)}`}>
+                      {iniciais(p.nome)}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="truncate text-[14.5px] font-bold">{p.nome}</span>
+                        {p.origem_pasta && (
+                          <span className={`shrink-0 rounded-full border px-2.5 py-0.5 text-[10.5px] font-bold ${classeSeloOrigem(p.origem_pasta)}`}>
+                            {p.origem_pasta}
+                          </span>
+                        )}
+                      </div>
+                      <div className="truncate text-[12.5px] text-muted">
+                        {telFormatado} · {labelProcedimento(p.tipo_procedimento)}
+                      </div>
+                      {((p.tags ?? []).length > 0 || temDesconto) && (
+                        <div className="mt-1 flex flex-wrap gap-1">
+                          {temDesconto && (
+                            <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10.5px] font-bold text-emerald-500">
+                              {p.valor_sessao_personalizado != null
+                                ? `R$ ${Number(p.valor_sessao_personalizado).toLocaleString("pt-BR", { minimumFractionDigits: 2 })}`
+                                : `-${Number(p.desconto_padrao_percentual)}%`}
+                            </span>
+                          )}
+                          {(p.tags ?? []).map((tag) => (
+                            <span
+                              key={tag}
+                              className="rounded-full bg-accent-soft px-2 py-0.5 text-[10.5px] font-bold text-accent-dark"
+                            >
+                              {tag}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                    <span
+                      className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-bold ${
+                        p.status === "ativo"
+                          ? "bg-accent-soft text-accent-dark"
+                          : "bg-black/5 text-muted"
+                      }`}
+                    >
+                      {p.status === "ativo" ? "Ativo" : "Inativo"}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onEditar(p);
+                      }}
+                      aria-label="Editar paciente"
+                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-muted hover:bg-accent-soft hover:text-fg"
+                    >
+                      <Pencil className="h-3.5 w-3.5" strokeWidth={2.25} />
+                    </button>
+                  </div>
+                </li>
+              );
+            })}
           </ul>
 
-          {/* Tabela no desktop */}
+          {/* Tabela responsiva no desktop e tablet — colunas compactas que cabem sem cortar a ação à direita */}
           <div className="hidden overflow-x-auto md:block">
-            <table className="w-full min-w-[760px] border-collapse">
+            <table className="w-full border-collapse">
               <thead>
-                <tr>
-                  {["Paciente", "Tags", "Telefone", "Tipo", "Procedimento", "Próxima sessão", "Status"].map(
-                    (col) => (
-                      <th
-                        key={col}
-                        className="border-b border-border px-6 py-3.5 text-left text-[12.5px] font-bold uppercase tracking-wide text-muted"
-                      >
-                        {col}
-                      </th>
-                    )
-                  )}
+                <tr className="border-b border-border text-left text-[11.5px] font-bold uppercase tracking-wider text-muted">
+                  <th className="py-3.5 pl-5 pr-3">Paciente</th>
+                  <th className="px-3 py-3.5 whitespace-nowrap">Telefone</th>
+                  <th className="px-3 py-3.5">Atendimento</th>
+                  <th className="hidden px-3 py-3.5 whitespace-nowrap lg:table-cell">Próxima sessão</th>
+                  <th className="px-3 py-3.5 whitespace-nowrap">Status</th>
+                  <th className="w-14 py-3.5 pl-2 pr-5 text-right">
+                    <span className="sr-only">Ações</span>
+                  </th>
                 </tr>
               </thead>
-              <tbody>
-                {filtrados.map((p) => (
-                  <tr
-                    key={p.id}
-                    onClick={() => onSelecionar(p)}
-                    className="cursor-pointer hover:bg-accent-soft/40"
-                  >
-                    <td className="border-b border-border px-6 py-4 text-[14.5px] last:border-0">
-                      <div className="flex items-center gap-3 font-bold">
-                        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-accent-soft text-[14px] font-extrabold text-accent-dark">
-                          {iniciais(p.nome)}
+              <tbody className="divide-y divide-border">
+                {paginados.map((p) => {
+                  const telFormatado = formatTelefoneExibicao(p.telefone);
+                  const semTelefone = telFormatado === "Sem telefone";
+                  const temDesconto =
+                    (p.desconto_padrao_percentual ?? 0) > 0 || p.valor_sessao_personalizado != null;
+                  return (
+                    <tr
+                      key={p.id}
+                      onClick={() => onSelecionar(p)}
+                      className="group cursor-pointer transition-colors hover:bg-accent-soft/40"
+                    >
+                      <td className="py-3.5 pl-5 pr-3">
+                        <div className="flex items-center gap-3">
+                          <div className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[13px] font-extrabold ${tomAvatar(p.id)}`}>
+                            {iniciais(p.nome)}
+                          </div>
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="text-[14px] font-bold leading-snug text-fg">
+                                {p.nome}
+                              </span>
+                              {p.origem_pasta && (
+                                <span className={`shrink-0 rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${classeSeloOrigem(p.origem_pasta)}`}>
+                                  {p.origem_pasta}
+                                </span>
+                              )}
+                            </div>
+                            {((p.tags ?? []).length > 0 || temDesconto) && (
+                              <div className="mt-1.5 flex flex-wrap items-center gap-1">
+                                {temDesconto && (
+                                  <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10.5px] font-bold text-emerald-600 dark:text-emerald-400">
+                                    {p.valor_sessao_personalizado != null
+                                      ? `Valor R$ ${Number(p.valor_sessao_personalizado).toLocaleString("pt-BR", { minimumFractionDigits: 2 })}`
+                                      : `Desconto ${Number(p.desconto_padrao_percentual)}%`}
+                                  </span>
+                                )}
+                                {(p.tags ?? []).slice(0, 3).map((tag) => (
+                                  <span
+                                    key={tag}
+                                    className="rounded-full bg-accent-soft px-2 py-0.5 text-[10.5px] font-semibold text-muted"
+                                  >
+                                    {tag}
+                                  </span>
+                                ))}
+                                {(p.tags ?? []).length > 3 && (
+                                  <span className="rounded-full bg-accent-soft/60 px-2 py-0.5 text-[10.5px] font-semibold text-muted">
+                                    +{(p.tags ?? []).length - 3}
+                                  </span>
+                                )}
+                              </div>
+                            )}
+                          </div>
                         </div>
-                        {p.nome}
-                      </div>
-                    </td>
-                    <td className="border-b border-border px-6 py-4">
-                      <div className="flex flex-wrap gap-1">
-                        {(p.tags ?? []).map((tag) => (
-                          <span
-                            key={tag}
-                            className="rounded-full bg-accent-soft px-2.5 py-0.5 text-[11.5px] font-bold text-accent-dark"
-                          >
-                            {tag}
-                          </span>
-                        ))}
-                      </div>
-                    </td>
-                    <td className="border-b border-border px-6 py-4 text-[14.5px] text-muted">
-                      {p.telefone}
-                    </td>
-                    <td className="border-b border-border px-6 py-4 text-[14.5px] capitalize">
-                      {p.tipo_atendimento}
-                    </td>
-                    <td className="border-b border-border px-6 py-4 text-[14.5px] text-muted">
-                      {labelProcedimento(p.tipo_procedimento)}
-                    </td>
-                    <td className="border-b border-border px-6 py-4 text-[14.5px] text-muted">
-                      {p.proxima_sessao ? formatDataHoraBrasilia(p.proxima_sessao) : "—"}
-                    </td>
-                    <td className="border-b border-border px-6 py-4">
-                      <div className="flex items-center gap-2">
+                      </td>
+                      <td className="whitespace-nowrap px-3 py-3.5 text-[13.5px]">
+                        <span className={semTelefone ? "italic text-muted/60" : "text-muted"}>
+                          {telFormatado}
+                        </span>
+                      </td>
+                      <td className="px-3 py-3.5">
+                        <div className="text-[13.5px] font-medium leading-snug text-fg">
+                          {labelProcedimento(p.tipo_procedimento)}
+                        </div>
+                        <div className="text-[12px] capitalize text-muted">
+                          {p.tipo_atendimento}
+                        </div>
+                      </td>
+                      <td className="hidden whitespace-nowrap px-3 py-3.5 text-[13.5px] text-muted lg:table-cell">
+                        {p.proxima_sessao ? formatDataHoraBrasilia(p.proxima_sessao) : "—"}
+                      </td>
+                      <td className="whitespace-nowrap px-3 py-3.5">
                         <span
-                          className={`inline-block rounded-full px-3 py-1 text-[12.5px] font-bold ${
+                          className={`inline-block rounded-full px-2.5 py-1 text-[12px] font-bold ${
                             p.status === "ativo"
                               ? "bg-accent-soft text-accent-dark"
                               : "bg-black/5 text-muted"
@@ -471,26 +827,72 @@ function PacientesCard({
                         >
                           {p.status === "ativo" ? "Ativo" : "Inativo"}
                         </span>
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onEditar(p);
-                          }}
-                          aria-label="Editar paciente"
-                          className="flex h-7 w-7 items-center justify-center rounded-full text-muted hover:bg-accent-soft hover:text-fg"
-                        >
-                          <Pencil className="h-3.5 w-3.5" strokeWidth={2.25} />
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
+                      </td>
+                      <td className="py-3.5 pl-2 pr-5 text-right">
+                        <div className="inline-flex items-center justify-end gap-1">
+                          <span className="hidden items-center gap-1 rounded-lg bg-accent-soft/80 px-2.5 py-1 text-[11.5px] font-bold text-fg opacity-0 transition group-hover:opacity-100 lg:inline-flex">
+                            Abrir
+                            <ArrowUpRight className="h-3.5 w-3.5" />
+                          </span>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onEditar(p);
+                            }}
+                            aria-label={`Editar ${p.nome}`}
+                            title="Editar paciente"
+                            className="inline-flex h-8 w-8 items-center justify-center rounded-full text-muted transition-colors hover:bg-accent-soft hover:text-fg"
+                          >
+                            <Pencil className="h-3.5 w-3.5" strokeWidth={2.25} />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
         </>
       )}
+
+      {/* Paginação limpa no rodapé */}
+      {totalPaginas > 1 && (
+        <div className="flex items-center justify-between border-t border-border px-5 py-3.5 text-[13px]">
+          <span className="text-muted">
+            Mostrando{" "}
+            <strong className="text-fg">
+              {(paginaAtual - 1) * POR_PAGINA + 1}–{Math.min(paginaAtual * POR_PAGINA, filtrados.length)}
+            </strong>{" "}
+            de <strong className="text-fg">{filtrados.length}</strong>
+          </span>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              disabled={paginaAtual <= 1}
+              onClick={() => setPagina((p) => Math.max(1, p - 1))}
+              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-border bg-card text-fg transition hover:bg-accent-soft disabled:opacity-40"
+              aria-label="Página anterior"
+            >
+              <ChevronLeft className="h-4 w-4" />
+            </button>
+            <span className="px-2 text-[12.5px] font-bold text-fg">
+              {paginaAtual} / {totalPaginas}
+            </span>
+            <button
+              type="button"
+              disabled={paginaAtual >= totalPaginas}
+              onClick={() => setPagina((p) => Math.min(totalPaginas, p + 1))}
+              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-border bg-card text-fg transition hover:bg-accent-soft disabled:opacity-40"
+              aria-label="Próxima página"
+            >
+              <ChevronRight className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+      )}
+      </div>
     </div>
   );
 }
@@ -511,6 +913,7 @@ export function PacientesTable({
   const router = useRouter();
   const [busca, setBusca] = useState("");
   const [modalAberto, setModalAberto] = useState(false);
+  const [modalImportarAberto, setModalImportarAberto] = useState(false);
   const [pacienteEditando, setPacienteEditando] = useState<Paciente | null>(null);
   const [form, setForm] = useState<FormState>(formStateVazio());
   const [erro, setErro] = useState<string | null>(null);
@@ -617,7 +1020,16 @@ export function PacientesTable({
 
   return (
     <>
-      <div className="mb-4 flex justify-end">
+      <div className="mb-4 flex flex-wrap items-center justify-end gap-2.5">
+        <button
+          type="button"
+          onClick={() => setModalImportarAberto(true)}
+          className="flex items-center gap-2 rounded-xl border border-border bg-card px-3.5 py-2.5 text-[13.5px] font-bold text-fg transition hover:bg-accent-soft hover:border-primary/40 shadow-sm"
+          title="Importar pacientes e prontuários antigos de pastas (.zip)"
+        >
+          <Upload className="h-4 w-4 text-primary" />
+          Importar Histórico (.zip)
+        </button>
         <button
           type="button"
           onClick={() => abrirCriacao()}
@@ -678,6 +1090,12 @@ export function PacientesTable({
           onEditar={abrirEdicao}
         />
       )}
+
+      <ModalImportarHistorico
+        open={modalImportarAberto}
+        onClose={() => setModalImportarAberto(false)}
+        onSucesso={() => router.refresh()}
+      />
 
       <Modal
         open={modalAberto}

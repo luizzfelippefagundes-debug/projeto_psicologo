@@ -16,7 +16,7 @@ def _dia_semana_banco(d: date) -> int:
 
 
 async def horarios_disponiveis(
-    profissional_id: int, local_id: int, data: date, duracao_minutos: int = 50
+    profissional_id: int, local_id: int, data: date, duracao_minutos: int = 60
 ) -> list[str]:
     async with db.pool.acquire() as conn:
         dia_semana = _dia_semana_banco(data)

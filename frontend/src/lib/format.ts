@@ -13,20 +13,72 @@ export type Paciente = {
   consentimento_lgpd: boolean;
   consentimento_lgpd_data: string | null;
   tags: string[];
+  origem_pasta?: string | null;
   anotacoes: string | null;
   token_diario?: string | null;
+  desconto_padrao_percentual?: number | null;
+  valor_sessao_personalizado?: number | null;
 };
 
+export function formatTelefoneExibicao(telefone?: string | null): string {
+  if (!telefone) return "Sem telefone";
+  const limpo = telefone.trim();
+  if (!limpo || limpo.startsWith("sem-tel-") || limpo === "00000000000") {
+    return "Sem telefone";
+  }
+  const d = limpo.replace(/\D/g, "");
+  if (d.length === 13 && d.startsWith("55")) {
+    return `(${d.slice(2, 4)}) ${d.slice(4, 9)}-${d.slice(9)}`;
+  }
+  if (d.length === 12 && d.startsWith("55")) {
+    return `(${d.slice(2, 4)}) ${d.slice(4, 8)}-${d.slice(8)}`;
+  }
+  if (d.length === 11) {
+    return `(${d.slice(0, 2)}) ${d.slice(2, 7)}-${d.slice(7)}`;
+  }
+  if (d.length === 10) {
+    return `(${d.slice(0, 2)}) ${d.slice(2, 6)}-${d.slice(6)}`;
+  }
+  return limpo;
+}
+
 export const PROCEDIMENTOS = [
-  { value: "consulta_psicologica", label: "Consulta psicológica" },
-  { value: "avaliacao_neuropsicologica", label: "Avaliação neuropsicológica (5 sessões)" },
+  {
+    value: "consulta_psicologica",
+    label: "Consulta Psicológica",
+    badge: "Sessão individual",
+    desc: "Atendimento psicoterapêutico clínico",
+  },
+  {
+    value: "avaliacao_neuropsicologica",
+    label: "Avaliação Neuropsicológica",
+    badge: "5 sessões",
+    desc: "Bateria completa de testes e laudo pericial",
+  },
   {
     value: "plano_neurodesenvolvimento",
-    label: "Plano de acompanhamento - transtornos do neurodesenvolvimento (4 sessões)",
+    label: "Acompanhamento Neurodesenvolvimento",
+    badge: "4 sessões",
+    desc: "Estimulação para TEA, TDAH e funções executivas",
   },
-  { value: "plano_casal", label: "Plano de acompanhamento para casal (6 sessões individuais)" },
-  { value: "plano_terapeutico", label: "Plano de acompanhamento terapêutico (8 sessões)" },
-  { value: "neuromodulacao", label: "Neuromodulação" },
+  {
+    value: "plano_casal",
+    label: "Terapia de Casal",
+    badge: "6 sessões",
+    desc: "Acompanhamento e mediação conjugal",
+  },
+  {
+    value: "plano_terapeutico",
+    label: "Acompanhamento Terapêutico (AT)",
+    badge: "8 sessões",
+    desc: "Plano continuado de intervenções clínicas",
+  },
+  {
+    value: "neuromodulacao",
+    label: "Neuromodulação",
+    badge: "Protocolo clínico",
+    desc: "Estimulação e treino neurológico especializado",
+  },
 ] as const;
 
 export function labelProcedimento(value: string | null): string {
@@ -60,6 +112,13 @@ export type SessaoHistorico = {
   status: "confirmada" | "concluida" | "cancelada" | "reservado" | "nao_compareceu";
   observacoes: string | null;
   local_nome: string;
+  status_pagamento?: string | null;
+  valor_cobrado?: number | null;
+  forma_pagamento?: string | null;
+  data_pagamento?: string | null;
+  desconto_valor?: number | null;
+  desconto_percentual?: number | null;
+  desconto_motivo?: string | null;
 };
 
 export type DashboardStats = {

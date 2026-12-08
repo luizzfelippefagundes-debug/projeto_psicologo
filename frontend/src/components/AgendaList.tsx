@@ -17,6 +17,7 @@ import {
   type Bloqueio,
   type Local,
   type Paciente,
+  type RegraHorario,
   type SessaoPeriodo,
 } from "@/lib/format";
 
@@ -48,33 +49,57 @@ function pad2(n: number) {
 // senão um compromisso bem cedo ou tarde some da tela mesmo já estando sincronizado
 // (bug real: um evento do Google às 06:00 sincronizava certinho no banco, mas nunca
 // aparecia porque a grade só começava às 07:00).
-function calcularSlots(sessoes: SessaoPeriodo[], bloqueios: Bloqueio[], diaISO: string): string[] {
-  let inicioHora = HORA_INICIO_PADRAO;
-  let fimHora = HORA_FIM_PADRAO;
+function calcularSlots(
+  sessoes: SessaoPeriodo[],
+  bloqueios: Bloqueio[],
+  diaISO: string,
+  regras: RegraHorario[] = []
+): string[] {
+  const slotsSet = new Set<string>();
+  const diaSemana = new Date(`${diaISO}T12:00:00-03:00`).getDay();
+  const regrasDoDia = regras.filter((r) => r.ativo && r.dia_semana === diaSemana);
 
+  if (regrasDoDia.length > 0) {
+    // Segue exatamente os horários configurados pelo profissional, em blocos de 1h
+    for (const regra of regrasDoDia) {
+      const [hi, mi] = regra.hora_inicio.split(":").map(Number);
+      const [hf, mf] = regra.hora_fim.split(":").map(Number);
+      let cursor = hi * 60 + mi;
+      const fimMin = hf * 60 + mf;
+      while (cursor + 60 <= fimMin) {
+        const h = Math.floor(cursor / 60);
+        const m = cursor % 60;
+        slotsSet.add(`${pad2(h)}:${pad2(m)}`);
+        cursor += 60;
+      }
+    }
+  } else if (regras.length === 0) {
+    // Sem nenhuma regra configurada ainda: grade padrão de 1h (07:00 às 20:00)
+    for (let h = HORA_INICIO_PADRAO; h <= HORA_FIM_PADRAO; h += 1) {
+      slotsSet.add(`${pad2(h)}:00`);
+    }
+  }
+
+  // Garante que sessões ou bloqueios já marcados apareçam mesmo se fora da regra padrão
   for (const sessao of sessoes) {
     const { minutos } = partesBrasilia(sessao.data_hora);
-    const fimMinutos = minutos + sessao.duracao_minutos;
-    inicioHora = Math.min(inicioHora, Math.floor(minutos / 60));
-    fimHora = Math.max(fimHora, Math.ceil(fimMinutos / 60));
+    const h = Math.floor(minutos / 60);
+    const m = minutos % 60;
+    slotsSet.add(`${pad2(h)}:${pad2(m)}`);
   }
   for (const bloqueio of bloqueios) {
     const ini = partesBrasilia(bloqueio.data_inicio);
-    const fim = partesBrasilia(bloqueio.data_fim);
-    // Só expande a grade se o bloqueio começa/termina no próprio dia —
-    // bloqueios multi-dia (Google Calendar) não devem puxar a grade para 00:00 ou 24:00
     if (ini.dataISO >= diaISO) {
-      inicioHora = Math.min(inicioHora, Math.floor(ini.minutos / 60));
-    }
-    if (fim.dataISO <= diaISO) {
-      fimHora = Math.max(fimHora, Math.ceil(fim.minutos / 60));
+      const h = Math.floor(ini.minutos / 60);
+      const m = ini.minutos % 60;
+      slotsSet.add(`${pad2(h)}:${pad2(m)}`);
     }
   }
-  fimHora = Math.min(fimHora, 24);
 
-  const horas = Array.from({ length: fimHora - inicioHora }, (_, i) => inicioHora + i);
-  return horas.flatMap((hora) => [0, 30].map((minuto) => `${pad2(hora)}:${pad2(minuto)}`));
+  return Array.from(slotsSet).sort();
 }
+
+type RecorrenciaTipo = "unica" | "semanal" | "quinzenal" | "mensal";
 
 type FormState = {
   pacienteId: string;
@@ -84,6 +109,8 @@ type FormState = {
   duracao: string;
   modalidade: "presencial" | "teleconsulta";
   observacoes: string;
+  recorrencia: RecorrenciaTipo;
+  recorrenciaQuantidade: string;
 };
 
 function sessaoParaFormState(sessao: SessaoPeriodo): FormState {
@@ -103,6 +130,8 @@ function sessaoParaFormState(sessao: SessaoPeriodo): FormState {
     duracao: String(sessao.duracao_minutos),
     modalidade: sessao.modalidade,
     observacoes: sessao.observacoes ?? "",
+    recorrencia: "unica",
+    recorrenciaQuantidade: "1",
   };
 }
 
@@ -112,9 +141,11 @@ function formStateVazio(dataPadrao: string, localId: string, horaPadrao: string)
     localId,
     data: dataPadrao,
     hora: horaPadrao,
-    duracao: "50",
+    duracao: "60",
     modalidade: "presencial",
     observacoes: "",
+    recorrencia: "unica",
+    recorrenciaQuantidade: "8",
   };
 }
 
@@ -186,6 +217,7 @@ export function AgendaList({
   bloqueios,
   locais,
   pacientes,
+  regras = [],
   tema,
 }: {
   diaISO: string;
@@ -193,10 +225,11 @@ export function AgendaList({
   bloqueios: Bloqueio[];
   locais: Local[];
   pacientes: Paciente[];
+  regras?: RegraHorario[];
   tema?: "classico" | "landing";
 }) {
   const router = useRouter();
-  const slots = calcularSlots(sessoes, bloqueios, diaISO);
+  const slots = calcularSlots(sessoes, bloqueios, diaISO, regras);
   const [modalAberto, setModalAberto] = useState(false);
   const [previewAberto, setPreviewAberto] = useState(false);
   const [sessaoVisualizando, setSessaoVisualizando] = useState<SessaoPeriodo | null>(null);
@@ -222,6 +255,19 @@ export function AgendaList({
   const [confirmandoWhatsapp, setConfirmandoWhatsapp] = useState(false);
   const [confirmacaoWhatsappMsg, setConfirmacaoWhatsappMsg] = useState<string | null>(null);
 
+  const [pacientesLista, setPacientesLista] = useState<Paciente[]>(pacientes);
+  const [novoPacienteAberto, setNovoPacienteAberto] = useState(false);
+  const [novoPacienteNome, setNovoPacienteNome] = useState("");
+  const [novoPacienteTelefone, setNovoPacienteTelefone] = useState("");
+  const [novoPacienteEmail, setNovoPacienteEmail] = useState("");
+  const [novoPacienteLgpd, setNovoPacienteLgpd] = useState(true);
+  const [salvandoPaciente, setSalvandoPaciente] = useState(false);
+  const [erroNovoPaciente, setErroNovoPaciente] = useState<string | null>(null);
+
+  useEffect(() => {
+    setPacientesLista(pacientes);
+  }, [pacientes]);
+
   // Atualiza sozinho a cada 30s — sem isso, um compromisso marcado no Google Calendar
   // (sincronizado no servidor a cada 1min) só aparecia aqui depois de recarregar a
   // página manualmente. Pausa enquanto algum modal estiver aberto pra não interromper
@@ -236,6 +282,8 @@ export function AgendaList({
     setSessaoEditando(null);
     setForm(formStateVazio(diaISO, String(locais[0]?.id ?? ""), horaInicial ?? "09:00"));
     setErro(null);
+    setNovoPacienteAberto(false);
+    setErroNovoPaciente(null);
     setModalAberto(true);
   }
 
@@ -245,7 +293,66 @@ export function AgendaList({
     setSessaoEditando(sessao);
     setForm(sessaoParaFormState(sessao));
     setErro(null);
+    setNovoPacienteAberto(false);
+    setErroNovoPaciente(null);
     setModalAberto(true);
+  }
+
+  async function criarPacienteRapido() {
+    const nome = novoPacienteNome.trim();
+    const telefone = novoPacienteTelefone.trim();
+    const email = novoPacienteEmail.trim();
+    if (!nome) {
+      setErroNovoPaciente("Informe o nome do paciente.");
+      return;
+    }
+    if (!telefone) {
+      setErroNovoPaciente("Informe o telefone / WhatsApp do paciente.");
+      return;
+    }
+    if (!novoPacienteLgpd) {
+      setErroNovoPaciente("Confirme o consentimento LGPD para cadastrar.");
+      return;
+    }
+
+    setSalvandoPaciente(true);
+    setErroNovoPaciente(null);
+    try {
+      const res = await fetch(`${API_URL}/pacientes`, {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          nome,
+          telefone,
+          email: email || null,
+          tipo_atendimento: "individual",
+          tipo_procedimento: "consulta_psicologica",
+          consentimento_lgpd: true,
+          tags: [],
+        }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        setErroNovoPaciente(data?.detail ?? "Não foi possível cadastrar o paciente.");
+        return;
+      }
+
+      const criado = data as Paciente;
+      setPacientesLista((prev) =>
+        [...prev, criado].sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR"))
+      );
+      setForm((prev) => ({ ...prev, pacienteId: String(criado.id) }));
+      setNovoPacienteNome("");
+      setNovoPacienteTelefone("");
+      setNovoPacienteEmail("");
+      setNovoPacienteAberto(false);
+      router.refresh();
+    } catch {
+      setErroNovoPaciente("Falha de conexão ao cadastrar paciente.");
+    } finally {
+      setSalvandoPaciente(false);
+    }
   }
 
   function abrirPreview(sessao: SessaoPeriodo) {
@@ -300,7 +407,12 @@ export function AgendaList({
       duracao_minutos: Number(form.duracao),
       modalidade: form.modalidade,
       observacoes: form.observacoes || null,
-      ...(sessaoEditando ? { notificar } : {}),
+      ...(sessaoEditando
+        ? { notificar }
+        : {
+            recorrencia: form.recorrencia,
+            recorrencia_quantidade: Number(form.recorrenciaQuantidade) || 1,
+          }),
     };
 
     const url = sessaoEditando ? `${API_URL}/sessoes/${sessaoEditando.id}` : `${API_URL}/sessoes`;
@@ -816,16 +928,81 @@ export function AgendaList({
       >
         <form onSubmit={handleSubmit} className="flex flex-col gap-4">
           <div className="flex flex-col">
-            <label htmlFor="paciente" className="mb-1.5 text-sm font-semibold">
-              Paciente
-            </label>
+            <div className="mb-1.5 flex items-center justify-between gap-2">
+              <label htmlFor="paciente" className="text-sm font-semibold">
+                Paciente
+              </label>
+              {!sessaoEditando && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNovoPacienteAberto((v) => !v);
+                    setErroNovoPaciente(null);
+                  }}
+                  className="text-xs font-bold text-accent hover:underline"
+                >
+                  {novoPacienteAberto ? "Cancelar novo paciente" : "+ Novo paciente"}
+                </button>
+              )}
+            </div>
             <Select
               id="paciente"
               value={form.pacienteId}
               onChange={(value) => setForm({ ...form, pacienteId: value })}
               placeholder="Selecione um paciente"
-              options={pacientes.map((p) => ({ value: String(p.id), label: p.nome }))}
+              options={pacientesLista.map((p) => ({ value: String(p.id), label: p.nome }))}
             />
+
+            {!sessaoEditando && novoPacienteAberto && (
+              <div className="mt-2.5 space-y-2.5 rounded-xl border border-border bg-background/70 p-3">
+                <p className="text-xs font-bold text-foreground">Cadastro rápido de paciente</p>
+                <div className="grid gap-2 sm:grid-cols-2">
+                  <input
+                    type="text"
+                    placeholder="Nome completo *"
+                    value={novoPacienteNome}
+                    onChange={(e) => setNovoPacienteNome(e.target.value)}
+                    className="rounded-lg border border-border bg-card px-2.5 py-2 text-xs outline-none focus:border-accent sm:col-span-2"
+                  />
+                  <input
+                    type="tel"
+                    placeholder="WhatsApp / Telefone *"
+                    value={novoPacienteTelefone}
+                    onChange={(e) => setNovoPacienteTelefone(e.target.value)}
+                    className="rounded-lg border border-border bg-card px-2.5 py-2 text-xs outline-none focus:border-accent"
+                  />
+                  <input
+                    type="email"
+                    placeholder="E-mail (opcional)"
+                    value={novoPacienteEmail}
+                    onChange={(e) => setNovoPacienteEmail(e.target.value)}
+                    className="rounded-lg border border-border bg-card px-2.5 py-2 text-xs outline-none focus:border-accent"
+                  />
+                </div>
+                <label className="flex cursor-pointer items-center gap-2 text-xs text-muted">
+                  <input
+                    type="checkbox"
+                    checked={novoPacienteLgpd}
+                    onChange={(e) => setNovoPacienteLgpd(e.target.checked)}
+                    className="h-3.5 w-3.5 accent-[#0b2545]"
+                  />
+                  <span>Paciente ciente e de acordo com LGPD</span>
+                </label>
+                {erroNovoPaciente && (
+                  <p className="text-xs font-semibold text-rose-600">{erroNovoPaciente}</p>
+                )}
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={criarPacienteRapido}
+                    disabled={salvandoPaciente}
+                    className="rounded-lg bg-[#0b2545] px-3 py-1.5 text-xs font-bold text-white transition hover:opacity-90 disabled:opacity-60"
+                  >
+                    {salvandoPaciente ? "Cadastrando..." : "Cadastrar e selecionar"}
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
 
           <div className="flex flex-col">
@@ -902,6 +1079,49 @@ export function AgendaList({
               />
             </div>
           </div>
+
+          {!sessaoEditando && (
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="flex flex-col">
+                <label htmlFor="recorrencia" className="mb-1.5 text-sm font-semibold">
+                  Horário fixo / Repetição
+                </label>
+                <Select
+                  id="recorrencia"
+                  value={form.recorrencia}
+                  onChange={(value) => {
+                    const rec = value as RecorrenciaTipo;
+                    const qtdSugerida =
+                      rec === "semanal" ? "8" : rec === "quinzenal" ? "6" : rec === "mensal" ? "6" : "1";
+                    setForm({ ...form, recorrencia: rec, recorrenciaQuantidade: qtdSugerida });
+                  }}
+                  options={[
+                    { value: "unica", label: "Sessão única" },
+                    { value: "semanal", label: "Semanal (toda semana)" },
+                    { value: "quinzenal", label: "Quinzenal (15 em 15 dias)" },
+                    { value: "mensal", label: "Mensal (todo mês)" },
+                  ]}
+                />
+              </div>
+
+              {form.recorrencia !== "unica" && (
+                <div className="flex flex-col">
+                  <label htmlFor="recorrenciaQtd" className="mb-1.5 text-sm font-semibold">
+                    Quantas sessões gerar
+                  </label>
+                  <input
+                    id="recorrenciaQtd"
+                    type="number"
+                    min={2}
+                    max={24}
+                    value={form.recorrenciaQuantidade}
+                    onChange={(e) => setForm({ ...form, recorrenciaQuantidade: e.target.value })}
+                    className="rounded-xl border-[1.5px] border-border bg-[var(--color-accent-soft)] px-3 py-2.5 text-[14.5px] outline-none focus:border-accent"
+                  />
+                </div>
+              )}
+            </div>
+          )}
 
           <div className="flex flex-col">
             <label htmlFor="observacoes" className="mb-1.5 text-sm font-semibold">

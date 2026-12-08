@@ -8,11 +8,13 @@ export function Modal({
   onClose,
   title,
   children,
+  size = "default",
 }: {
   open: boolean;
   onClose: () => void;
   title: string;
   children: React.ReactNode;
+  size?: "default" | "xl";
 }) {
   useEffect(() => {
     if (!open) return;
@@ -35,7 +37,9 @@ export function Modal({
       <div
         // 90dvh e não 90vh: no celular o vh conta a barra do navegador recolhida,
         // então o rodapé do modal (onde fica o botão de salvar) caía fora da tela.
-        className="rolagem-contida max-h-[88dvh] w-full max-w-lg overflow-y-auto rounded-t-2xl border border-border bg-card p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] shadow-[0_10px_30px_var(--color-shadow)] sm:max-h-[90dvh] sm:rounded-2xl sm:pb-6"
+        className={`rolagem-contida max-h-[88dvh] w-full ${
+          size === "xl" ? "max-w-5xl" : "max-w-lg"
+        } overflow-y-auto rounded-t-2xl border border-border bg-card p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] shadow-[0_10px_30px_var(--color-shadow)] sm:max-h-[90dvh] sm:rounded-2xl sm:pb-6`}
         onClick={(e) => e.stopPropagation()}
       >
         {/* O cabeçalho gruda no topo: em formulário longo no celular você perde de

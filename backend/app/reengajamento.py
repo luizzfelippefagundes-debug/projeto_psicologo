@@ -12,6 +12,7 @@ INTERVALO_VERIFICACAO, a condição de tempo parado continua batendo até lá)."
 import asyncio
 import json
 import logging
+import re
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -24,6 +25,17 @@ INTERVALO_SILENCIO = timedelta(hours=2)
 INTERVALO_VERIFICACAO = timedelta(minutes=10)
 INICIO_EXPEDIENTE = 8
 FIM_EXPEDIENTE = 20
+
+
+def _extrair_primeiro_nome(nome_completo: str | None) -> str:
+    if not nome_completo:
+        return ""
+    partes = nome_completo.strip().split()
+    if not partes:
+        return ""
+    primeiro = partes[0]
+    limpo = re.sub(r"[^\wÀ-ÿ-]", "", primeiro, flags=re.UNICODE)
+    return limpo.capitalize() if limpo else ""
 
 
 async def _enviar_nudges() -> None:
@@ -53,8 +65,9 @@ async def _enviar_nudges() -> None:
             if not historico or historico[-1]["role"] != "assistant":
                 continue
 
-            saudacao = f"Oi, {conversa['nome_whatsapp']}" if conversa["nome_whatsapp"] else "Oi"
-            texto = f"{saudacao}, podemos continuar no agendamento ou te ajudar em outra questão?"
+            primeiro_nome = _extrair_primeiro_nome(conversa.get("nome_whatsapp"))
+            saudacao = f"Oi, {primeiro_nome}!" if primeiro_nome else "Olá!"
+            texto = f"{saudacao} Tudo bem? Passando para saber se gostaria de continuar com o agendamento ou se posso te ajudar com alguma dúvida. 😊"
 
             try:
                 await evolution.enviar_mensagem_proativa(

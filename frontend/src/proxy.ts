@@ -5,7 +5,7 @@ import type { NextRequest } from "next/server";
 // Páginas abertas: entrada/cadastro do profissional, aviso de sem acesso, agendamento, anamnese,
 // diário emocional, contratos e portal do paciente. /api/* roda pelo clerkMiddleware (o route handler precisa do auth()),
 // mas nunca redireciona: sem sessão, quem responde é o backend (401).
-const ABERTAS = ["/entrar", "/cadastro", "/sem-acesso", "/agendar", "/anamnese", "/validar", "/diario", "/contrato", "/paciente", "/api", "/logos"];
+const ABERTAS = ["/entrar", "/cadastro", "/sem-acesso", "/agendar", "/anamnese", "/validar", "/diario", "/contrato", "/paciente", "/api", "/logos", "/icons", "/manifest-jt.webmanifest"];
 
 function proxyDoProfissional(request: NextRequest, userId: string | null) {
   const { pathname } = request.nextUrl;
@@ -43,6 +43,6 @@ export const config = {
   // manifest/sw/ícones do PWA também ficam de fora — o navegador busca isso direto
   // (às vezes sem cookie) pra checar instalabilidade, e um redirect pro /entrar quebra isso.
   matcher: [
-    "/((?!_next/static|_next/image|favicon.ico|manifest.webmanifest|sw.js|logos|icon-.*\\.png|apple-touch-icon.png|.*\\.(?:png|jpg|jpeg|svg|webp|ico)).*)",
+    "/((?!_next/static|_next/image|favicon.ico|manifest.webmanifest|manifest-jt.webmanifest|sw.js|logos|icons|icon-.*\\.png|apple-touch-icon.png|.*\\.(?:png|jpg|jpeg|svg|webp|ico)).*)",
   ],
 };

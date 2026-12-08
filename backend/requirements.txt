@@ -11,3 +11,5 @@ httpx
 caldav
 python-multipart
 openai
+python-docx
+pypdf

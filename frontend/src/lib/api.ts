@@ -256,6 +256,28 @@ export type SessaoPendenteFinanceiro = {
   status: string;
   status_pagamento: string | null;
   valor_cobrado: number | null;
+  desconto_valor?: number | null;
+  desconto_percentual?: number | null;
+  desconto_motivo?: string | null;
+  paciente_id: number;
+  paciente_nome: string;
+  paciente_telefone?: string | null;
+  paciente_desconto_percentual?: number | null;
+  paciente_valor_personalizado?: number | null;
+};
+
+export type SessaoPagaFinanceiro = {
+  id: number;
+  data_hora: string;
+  data_pagamento?: string | null;
+  modalidade: string;
+  status: string;
+  status_pagamento: string | null;
+  forma_pagamento?: string | null;
+  valor_cobrado: number | null;
+  desconto_valor?: number | null;
+  desconto_percentual?: number | null;
+  desconto_motivo?: string | null;
   paciente_id: number;
   paciente_nome: string;
   paciente_telefone?: string | null;
@@ -263,11 +285,16 @@ export type SessaoPendenteFinanceiro = {
 
 export type ResumoFinanceiro = {
   mes_referencia_atual: string;
+  valor_consulta_padrao?: number;
   faturamento_mes: number;
   faturamento_ano: number;
+  recebido_sessoes_mes?: number;
+  recebido_pacotes_mes?: number;
+  faturamento_recibos_mes?: number;
   qtd_recibos_mes: number;
   total_pendente: number;
   sessoes_pendentes: SessaoPendenteFinanceiro[];
+  sessoes_pagas?: SessaoPagaFinanceiro[];
   recibos: Recibo[];
 };
 
@@ -305,6 +332,62 @@ export function getPacotesPaciente(pacienteId: number) {
 
 export function getDetalhePacote(pacoteId: number) {
   return apiFetch<PacoteSessao>(`/pacotes/${pacoteId}`);
+}
+
+export type TransmissoesConfig = {
+  profissional_id: number;
+  aniversario_auto: boolean;
+  aniversario_hora: number;
+  aniversario_mensagem: string;
+  natal_mensagem: string;
+  ano_novo_mensagem: string;
+  atualizado_em?: string;
+};
+
+export type AniversarianteItem = {
+  id: number;
+  nome: string;
+  telefone?: string | null;
+  telefone_valido: boolean;
+  data_nascimento: string;
+  dia: number;
+  origem_pasta?: string | null;
+  enviado_este_ano: boolean;
+};
+
+export type TransmissaoEnvioItem = {
+  id: number;
+  paciente_id?: number | null;
+  tipo: "aniversario" | "natal" | "ano_novo" | "personalizada";
+  ano_referencia: number;
+  telefone: string;
+  paciente_nome: string;
+  mensagem: string;
+  status: "enviado" | "erro";
+  erro_detalhe?: string | null;
+  enviado_em: string;
+};
+
+export type TransmissoesResumo = {
+  whatsapp_conectado: boolean;
+  whatsapp_estado: string;
+  whatsapp_instance?: string | null;
+  config: TransmissoesConfig;
+  aniversariantes_hoje: AniversarianteItem[];
+  aniversariantes_mes: AniversarianteItem[];
+  destinatarios_resumo: {
+    total_ativos: number;
+    com_whatsapp: number;
+    sem_whatsapp: number;
+    pastas: Array<{ pasta: string; total: number; com_whatsapp: number }>;
+    ja_enviados_natal: number;
+    ja_enviados_ano_novo: number;
+  };
+  historico: TransmissaoEnvioItem[];
+};
+
+export function getTransmissoesResumo() {
+  return apiFetch<TransmissoesResumo>("/transmissoes/resumo");
 }
 
 

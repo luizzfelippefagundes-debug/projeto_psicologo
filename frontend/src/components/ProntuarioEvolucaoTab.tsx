@@ -130,6 +130,30 @@ export function ProntuarioEvolucaoTab({
     }
   }
 
+  const [gerandoResumoSigiloso, setGerandoResumoSigiloso] = useState(false);
+  const [resumoSigiloso, setResumoSigiloso] = useState<string | null>(null);
+  const [erroResumoSigiloso, setErroResumoSigiloso] = useState<string | null>(null);
+
+  async function handleGerarResumoSigiloso() {
+    setGerandoResumoSigiloso(true);
+    setErroResumoSigiloso(null);
+    try {
+      const res = await fetch(`/api/pacientes/${pacienteId}/resumo-sigiloso`, {
+        method: "POST",
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.detail ?? "Não foi possível gerar o resumo.");
+      }
+      const d = await res.json();
+      setResumoSigiloso(d.resumo);
+    } catch (err: unknown) {
+      setErroResumoSigiloso(err instanceof Error ? err.message : "Erro ao gerar resumo sigiloso.");
+    } finally {
+      setGerandoResumoSigiloso(false);
+    }
+  }
+
   async function handleGerarComIA() {
     if (!textoIA.trim()) {
       setErroIA("Cole a transcrição/resumo ou suba um arquivo antes de gerar.");
@@ -226,6 +250,22 @@ export function ProntuarioEvolucaoTab({
         </div>
 
         <div className="flex items-center gap-2">
+          {evolucoes.length > 0 && (
+            <button
+              type="button"
+              disabled={gerandoResumoSigiloso}
+              onClick={handleGerarResumoSigiloso}
+              className="flex items-center gap-1.5 rounded-xl border border-border bg-card px-3.5 py-2 text-xs font-bold text-fg shadow-sm hover:bg-accent-soft transition cursor-pointer disabled:opacity-50"
+            >
+              {gerandoResumoSigiloso ? (
+                <Loader2 className="size-3.5 animate-spin text-accent" />
+              ) : (
+                <Lock className="size-3.5 text-accent" />
+              )}
+              Resumo Sigiloso (CFP)
+            </button>
+          )}
+
           {!mostrandoForm && (
             <button
               type="button"
@@ -237,6 +277,22 @@ export function ProntuarioEvolucaoTab({
             >
               <Sparkles className="size-3.5" />
               {mostrandoIA ? "Fechar IA" : "Preencher com IA (Plaud)"}
+            </button>
+          )}
+
+          {evolucoes.length > 0 && (
+            <button
+              type="button"
+              disabled={gerandoResumoSigiloso}
+              onClick={handleGerarResumoSigiloso}
+              className="flex items-center gap-1.5 rounded-xl border border-border bg-card px-3.5 py-2 text-xs font-bold text-fg shadow-sm hover:bg-accent-soft transition cursor-pointer disabled:opacity-50"
+            >
+              {gerandoResumoSigiloso ? (
+                <Loader2 className="size-3.5 animate-spin text-accent" />
+              ) : (
+                <Lock className="size-3.5 text-accent" />
+              )}
+              Resumo Sigiloso (CFP)
             </button>
           )}
 
@@ -255,6 +311,33 @@ export function ProntuarioEvolucaoTab({
           )}
         </div>
       </div>
+
+      {erroResumoSigiloso && (
+        <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-xs font-semibold text-red-500">
+          {erroResumoSigiloso}
+        </div>
+      )}
+
+      {resumoSigiloso && (
+        <div className="rounded-2xl border border-emerald-500/30 bg-emerald-500/5 p-5 space-y-2.5 shadow-sm">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-emerald-700 dark:text-emerald-300">
+              <Lock className="size-3.5" />
+              Resumo Clínico Sigiloso (Resolução CFP nº 01/2009)
+            </div>
+            <button
+              type="button"
+              onClick={() => setResumoSigiloso(null)}
+              className="rounded-lg p-1 text-muted hover:bg-card hover:text-fg"
+            >
+              <X className="size-4" />
+            </button>
+          </div>
+          <div className="whitespace-pre-wrap text-[13.5px] leading-relaxed text-fg">
+            {resumoSigiloso}
+          </div>
+        </div>
+      )}
 
       {/* ÁREA DE IMPORTAÇÃO E GERAÇÃO COM IA (PLAUD / ANOTAÇÃO) */}
       {mostrandoIA && !mostrandoForm && (

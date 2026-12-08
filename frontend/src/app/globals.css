@@ -4,20 +4,20 @@
 
 :root {
   --font-sans-app: var(--font-inter);
-  --color-accent: #27272a;
-  --color-accent-dark: #000000;
-  --color-accent-soft: #f2f2f3;
-  --color-bg: #f2f2f2;
-  --color-bg-grad-start: #fafafa;
-  --color-bg-grad-end: #ececec;
+  --color-accent: #0b2545;
+  --color-accent-dark: #0b2545;
+  --color-accent-soft: #dde6f2;
+  --color-bg: #dfe6ef;
+  --color-bg-grad-start: #e2e8f0;
+  --color-bg-grad-end: #d3dce8;
   --color-card: #ffffff;
-  --color-sidebar: #ffffff;
-  --color-fg: #18181b;
-  --color-muted: #71717a;
-  --color-border: #e4e4e7;
+  --color-sidebar: #f1f5f9;
+  --color-fg: #0f172a;
+  --color-muted: #475569;
+  --color-border: #c4d0df;
   --color-gold: #b8860b;
   --color-gold-soft: #f5ecd6;
-  --color-shadow: rgba(0, 0, 0, 0.1);
+  --color-shadow: rgba(11, 37, 69, 0.12);
 
   /* Chart palette — validated with scripts/validate_palette.js against --color-card (light) */
   --chart-blue: #2a78d6;

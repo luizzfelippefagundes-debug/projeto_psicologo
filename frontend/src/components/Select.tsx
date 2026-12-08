@@ -3,7 +3,13 @@
 import { useEffect, useRef, useState } from "react";
 import { Check, ChevronDown } from "lucide-react";
 
-export type SelectOption = { value: string; label: string };
+export type SelectOption = {
+  value: string;
+  label: string;
+  badge?: string;
+  desc?: string;
+  icon?: React.ReactNode;
+};
 
 export function Select({
   id,
@@ -12,6 +18,7 @@ export function Select({
   options,
   placeholder,
   disabled,
+  className,
 }: {
   id?: string;
   value: string;
@@ -19,6 +26,7 @@ export function Select({
   options: SelectOption[];
   placeholder?: string;
   disabled?: boolean;
+  className?: string;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [aberto, setAberto] = useState(false);
@@ -42,21 +50,31 @@ export function Select({
         type="button"
         disabled={disabled}
         onClick={() => setAberto((v) => !v)}
-        className="flex w-full items-center justify-between gap-2 rounded-xl border-[1.5px] border-border bg-[var(--color-accent-soft)] px-3 py-2.5 text-left text-[14.5px] outline-none focus:border-accent disabled:opacity-60"
+        className={
+          className ??
+          "flex w-full items-center justify-between gap-2 rounded-lg border border-border bg-input px-3.5 py-2.5 text-left text-sm outline-none transition-colors hover:border-primary/50 focus:border-primary disabled:opacity-60"
+        }
       >
-        <span className={selecionada ? "" : "text-muted"}>
-          {selecionada?.label ?? placeholder ?? "Selecione"}
-        </span>
+        <div className="flex min-w-0 items-center gap-2 truncate">
+          <span className={selecionada ? "font-medium text-fg truncate" : "text-muted truncate"}>
+            {selecionada?.label ?? placeholder ?? "Selecione"}
+          </span>
+          {selecionada?.badge && (
+            <span className="shrink-0 rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-semibold text-primary">
+              {selecionada.badge}
+            </span>
+          )}
+        </div>
         <ChevronDown
-          className={`h-4 w-4 shrink-0 text-muted transition-transform ${aberto ? "rotate-180" : ""}`}
+          className={`h-4 w-4 shrink-0 text-muted transition-transform duration-200 ${aberto ? "rotate-180" : ""}`}
           strokeWidth={2}
         />
       </button>
 
       {aberto && (
-        <div className="absolute left-0 top-[calc(100%+6px)] z-20 max-h-64 w-full min-w-[180px] overflow-y-auto rounded-xl border border-border bg-card p-1.5 shadow-[0_10px_30px_var(--color-shadow)]">
+        <div className="absolute left-0 top-[calc(100%+6px)] z-[999] max-h-72 w-full min-w-[240px] overflow-y-auto rounded-xl border border-border bg-card p-1.5 shadow-[0_10px_35px_rgba(0,0,0,0.2)] backdrop-blur-md">
           {options.length === 0 ? (
-            <p className="px-3 py-2 text-[13.5px] text-muted">Nenhuma opção disponível</p>
+            <p className="px-3 py-2 text-xs text-muted">Nenhuma opção disponível</p>
           ) : (
             options.map((opcao) => {
               const ativa = opcao.value === value;
@@ -68,12 +86,30 @@ export function Select({
                     onChange(opcao.value);
                     setAberto(false);
                   }}
-                  className={`flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-[14px] font-medium transition-colors ${
-                    ativa ? "bg-accent-soft text-accent-dark" : "text-fg hover:bg-accent-soft/60"
+                  className={`group flex w-full items-center justify-between gap-3 rounded-lg px-3 py-2 text-left text-sm transition-all ${
+                    ativa
+                      ? "bg-primary/10 text-primary font-semibold"
+                      : "text-fg hover:bg-card-hover"
                   }`}
                 >
-                  {opcao.label}
-                  {ativa && <Check className="h-3.5 w-3.5 shrink-0" strokeWidth={2.5} />}
+                  <div className="flex min-w-0 flex-col gap-0.5">
+                    <div className="flex items-center gap-2">
+                      <span className={`text-[13.5px] truncate ${ativa ? "font-semibold text-primary" : "font-medium text-fg"}`}>
+                        {opcao.label}
+                      </span>
+                      {opcao.badge && (
+                        <span className={`shrink-0 rounded-md px-1.5 py-0.5 text-[10.5px] font-medium ${
+                          ativa ? "bg-primary/20 text-primary" : "bg-muted/15 text-muted-foreground"
+                        }`}>
+                          {opcao.badge}
+                        </span>
+                      )}
+                    </div>
+                    {opcao.desc && (
+                      <span className="text-[11.5px] text-muted line-clamp-1">{opcao.desc}</span>
+                    )}
+                  </div>
+                  {ativa && <Check className="h-4 w-4 shrink-0 text-primary" strokeWidth={2.5} />}
                 </button>
               );
             })

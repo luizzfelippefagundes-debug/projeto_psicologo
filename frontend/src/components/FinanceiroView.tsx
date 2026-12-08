@@ -3,91 +3,105 @@
 import { useState } from "react";
 import Link from "next/link";
 import {
-  AlertCircle,
-  Calendar,
   CalendarCheck,
   Check,
   CheckCircle2,
   Clock,
   Copy,
   DollarSign,
+  Eye,
+  EyeOff,
   ExternalLink,
-  Filter,
   Printer,
   Receipt,
   Search,
+  Tag,
   TrendingUp,
-  User,
   X,
   FileSpreadsheet,
 } from "lucide-react";
-import type { ResumoFinanceiro, SessaoPendenteFinanceiro, Recibo } from "@/lib/api";
-import { formatDataBrasilia, formatHoraBrasilia } from "@/lib/format";
+import type { ResumoFinanceiro, SessaoPagaFinanceiro, SessaoPendenteFinanceiro } from "@/lib/api";
+import { formatDataBrasilia, formatHoraBrasilia, formatTelefoneExibicao } from "@/lib/format";
+import { ModalBaixaPagamento, type ResultadoBaixa } from "@/components/ModalBaixaPagamento";
 
 type Props = {
   resumoInicial: ResumoFinanceiro;
 };
 
+function calcularValorEstimado(sessao: SessaoPendenteFinanceiro, valorPadrao: number): number {
+  if (sessao.valor_cobrado != null && sessao.valor_cobrado > 0) {
+    return Number(sessao.valor_cobrado);
+  }
+  if (sessao.paciente_valor_personalizado != null && sessao.paciente_valor_personalizado >= 0) {
+    return Number(sessao.paciente_valor_personalizado);
+  }
+  const descPct = Number(sessao.paciente_desconto_percentual ?? 0);
+  return Number((valorPadrao * (1 - descPct / 100)).toFixed(2));
+}
+
 export function FinanceiroView({ resumoInicial }: Props) {
   const [resumo, setResumo] = useState<ResumoFinanceiro>(resumoInicial);
-  const [abaAtiva, setAbaAtiva] = useState<"recibos" | "pendentes">("recibos");
+  const valorPadrao = resumo.valor_consulta_padrao ?? 200;
+  const sessoesPagas = resumo.sessoes_pagas ?? [];
+
+  const [abaAtiva, setAbaAtiva] = useState<"caixa" | "pendentes" | "recibos">(() => {
+    if ((resumoInicial.sessoes_pendentes?.length ?? 0) > 0) return "pendentes";
+    if ((resumoInicial.sessoes_pagas?.length ?? 0) > 0) return "caixa";
+    return "recibos";
+  });
   const [busca, setBusca] = useState("");
   const [linkCopiadoToken, setLinkCopiadoToken] = useState<string | null>(null);
-
-  // Modal de Baixa de Pagamento
   const [sessaoParaBaixa, setSessaoParaBaixa] = useState<SessaoPendenteFinanceiro | null>(null);
-  const [formaPagamento, setFormaPagamento] = useState("Pix");
-  const [valorBaixa, setValorBaixa] = useState<string>("200.00");
-  const [salvandoBaixa, setSalvandoBaixa] = useState(false);
-  const [sucessoBaixa, setSucessoBaixa] = useState<string | null>(null);
+  const [valoresVisiveis, setValoresVisiveis] = useState(() => {
+    if (typeof window === "undefined") return true;
+    return localStorage.getItem("financeiro-valores-visiveis") !== "0";
+  });
 
-  function abrirModalBaixa(sessao: SessaoPendenteFinanceiro) {
-    setSessaoParaBaixa(sessao);
-    setFormaPagamento("Pix");
-    setValorBaixa(sessao.valor_cobrado ? String(sessao.valor_cobrado) : "200.00");
-    setSucessoBaixa(null);
+  function alternarValoresVisiveis() {
+    setValoresVisiveis((prev) => {
+      const novo = !prev;
+      localStorage.setItem("financeiro-valores-visiveis", novo ? "1" : "0");
+      return novo;
+    });
   }
 
-  async function handleConfirmarBaixa() {
+  function ocultar(valorFormatado: string): string {
+    return valoresVisiveis ? valorFormatado : "••••";
+  }
+
+  function handleBaixaConfirmada(resultado: ResultadoBaixa) {
     if (!sessaoParaBaixa) return;
-    setSalvandoBaixa(true);
-    try {
-      const valorNum = parseFloat(valorBaixa.replace(",", ".")) || 0;
-      const res = await fetch(`/api/sessoes/${sessaoParaBaixa.id}/pagamento`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          status_pagamento: "pago",
-          forma_pagamento: formaPagamento,
-          valor_cobrado: valorNum,
-        }),
-      });
+    const estimadoAnterior = calcularValorEstimado(sessaoParaBaixa, valorPadrao);
+    const novaEntradaPaga: SessaoPagaFinanceiro = {
+      id: sessaoParaBaixa.id,
+      data_hora: sessaoParaBaixa.data_hora,
+      data_pagamento: resultado.dataPagamento,
+      modalidade: sessaoParaBaixa.modalidade,
+      status: sessaoParaBaixa.status,
+      status_pagamento: "pago",
+      forma_pagamento: resultado.formaPagamento,
+      valor_cobrado: resultado.valorCobrado,
+      desconto_valor: resultado.descontoValor,
+      desconto_percentual: resultado.descontoPercentual,
+      desconto_motivo: resultado.descontoMotivo,
+      paciente_id: sessaoParaBaixa.paciente_id,
+      paciente_nome: sessaoParaBaixa.paciente_nome,
+      paciente_telefone: sessaoParaBaixa.paciente_telefone,
+    };
 
-      if (!res.ok) {
-        throw new Error("Erro na comunicação com o servidor");
-      }
-
-      // Atualiza estado local
-      setResumo((prev) => {
-        const novasPendentes = prev.sessoes_pendentes.filter((s) => s.id !== sessaoParaBaixa.id);
-        const novoPendente = Math.max(0, prev.total_pendente - valorNum);
-        return {
-          ...prev,
-          total_pendente: novoPendente,
-          sessoes_pendentes: novasPendentes,
-        };
-      });
-
-      setSucessoBaixa(`Pagamento de ${sessaoParaBaixa.paciente_nome} confirmado com sucesso!`);
-      setTimeout(() => {
-        setSessaoParaBaixa(null);
-        setSucessoBaixa(null);
-      }, 1200);
-    } catch (err: any) {
-      alert("Erro ao confirmar pagamento: " + (err?.message || "Tente novamente"));
-    } finally {
-      setSalvandoBaixa(false);
-    }
+    setResumo((prev) => {
+      const novasPendentes = prev.sessoes_pendentes.filter((s) => s.id !== resultado.sessaoId);
+      const novoPendente = Math.max(0, Number((prev.total_pendente - estimadoAnterior).toFixed(2)));
+      const pagasAnteriores = prev.sessoes_pagas ?? [];
+      return {
+        ...prev,
+        faturamento_mes: Number((prev.faturamento_mes + resultado.valorCobrado).toFixed(2)),
+        faturamento_ano: Number((prev.faturamento_ano + resultado.valorCobrado).toFixed(2)),
+        total_pendente: novoPendente,
+        sessoes_pendentes: novasPendentes,
+        sessoes_pagas: [novaEntradaPaga, ...pagasAnteriores.filter((s) => s.id !== resultado.sessaoId)],
+      };
+    });
   }
 
   function copiarLinkValidacao(token: string) {
@@ -168,9 +182,29 @@ export function FinanceiroView({ resumoInicial }: Props) {
     );
   });
 
+  const pagasFiltradas = sessoesPagas.filter((s) => {
+    if (!busca) return true;
+    const termo = busca.toLowerCase();
+    return (
+      s.paciente_nome.toLowerCase().includes(termo) ||
+      (s.forma_pagamento && s.forma_pagamento.toLowerCase().includes(termo)) ||
+      (s.desconto_motivo && s.desconto_motivo.toLowerCase().includes(termo))
+    );
+  });
+
   return (
     <div className="flex flex-col gap-6">
       {/* Cards de Métricas no Topo */}
+      <div className="flex items-center justify-end">
+        <button
+          type="button"
+          onClick={alternarValoresVisiveis}
+          className="flex min-h-9 items-center gap-1.5 rounded-xl border border-border bg-card px-3 text-[12.5px] font-semibold text-muted transition hover:text-fg"
+        >
+          {valoresVisiveis ? <Eye className="h-4 w-4" /> : <EyeOff className="h-4 w-4" />}
+          {valoresVisiveis ? "Ocultar valores" : "Mostrar valores"}
+        </button>
+      </div>
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         {/* Card 1: Faturamento do Mês */}
         <div className="rounded-2xl border border-border bg-card p-5 shadow-[0_8px_24px_var(--color-shadow)]">
@@ -183,12 +217,12 @@ export function FinanceiroView({ resumoInicial }: Props) {
           <div className="mt-3 flex items-baseline gap-1">
             <span className="text-[15px] font-bold text-muted">R$</span>
             <span className="text-[28px] font-extrabold tracking-tight text-fg">
-              {resumo.faturamento_mes.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+              {ocultar(resumo.faturamento_mes.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }))}
             </span>
           </div>
           <div className="mt-2 flex items-center gap-1.5 text-[12px] text-muted">
             <TrendingUp className="h-3.5 w-3.5 text-emerald-500" />
-            <span>Recibos quitados e emitidos</span>
+            <span>Fluxo de caixa realizado (baixas e pacotes)</span>
           </div>
         </div>
 
@@ -203,7 +237,7 @@ export function FinanceiroView({ resumoInicial }: Props) {
           <div className="mt-3 flex items-baseline gap-1">
             <span className="text-[15px] font-bold text-muted">R$</span>
             <span className="text-[28px] font-extrabold tracking-tight text-amber-400">
-              {resumo.total_pendente.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+              {ocultar(resumo.total_pendente.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }))}
             </span>
           </div>
           <div className="mt-2 flex items-center gap-1.5 text-[12px] text-muted">
@@ -236,7 +270,7 @@ export function FinanceiroView({ resumoInicial }: Props) {
           <div className="mt-3 flex items-baseline gap-1">
             <span className="text-[15px] font-bold text-muted">R$</span>
             <span className="text-[28px] font-extrabold tracking-tight text-fg">
-              {resumo.faturamento_ano.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+              {ocultar(resumo.faturamento_ano.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }))}
             </span>
           </div>
           <div className="mt-2 flex items-center gap-1.5 text-[12px] text-muted">
@@ -248,13 +282,44 @@ export function FinanceiroView({ resumoInicial }: Props) {
       {/* Barra de Navegação de Abas e Busca */}
       <div className="rounded-2xl border border-border bg-card p-4 shadow-[0_8px_24px_var(--color-shadow)]">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-          {/* Botões de Aba — grid de 2 colunas iguais no celular (antes eram dois
-              botões largos lado a lado e o segundo quebrava em duas linhas), e os
-              rótulos encurtam abaixo de sm pra caber sem quebrar. */}
-          <div className="grid shrink-0 grid-cols-2 gap-1.5 rounded-xl border border-border bg-sidebar p-1 sm:inline-flex sm:gap-2">
+          <div className="grid shrink-0 grid-cols-3 gap-1 rounded-xl border border-border bg-sidebar p-1 sm:inline-flex sm:gap-1.5">
+            <button
+              onClick={() => setAbaAtiva("caixa")}
+              className={`flex min-h-11 items-center justify-center gap-1.5 rounded-lg px-2.5 text-[13px] font-bold transition-all sm:px-4 ${
+                abaAtiva === "caixa"
+                  ? "bg-card text-fg shadow-sm"
+                  : "text-muted md:hover:text-fg"
+              }`}
+            >
+              <DollarSign className="h-4 w-4 shrink-0 text-emerald-500" />
+              <span className="sm:hidden">Caixa</span>
+              <span className="hidden sm:inline">Fluxo de Caixa</span>
+              <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[11px] font-bold text-emerald-500">
+                {sessoesPagas.length}
+              </span>
+            </button>
+
+            <button
+              onClick={() => setAbaAtiva("pendentes")}
+              className={`flex min-h-11 items-center justify-center gap-1.5 rounded-lg px-2.5 text-[13px] font-bold transition-all sm:px-4 ${
+                abaAtiva === "pendentes"
+                  ? "bg-card text-fg shadow-sm"
+                  : "text-muted md:hover:text-fg"
+              }`}
+            >
+              <Clock className="h-4 w-4 shrink-0 text-amber-500" />
+              <span className="sm:hidden">Receber</span>
+              <span className="hidden sm:inline">A Receber (Baixa)</span>
+              {resumo.sessoes_pendentes.length > 0 && (
+                <span className="rounded-full bg-amber-500/20 px-2 py-0.5 text-[11px] font-bold text-amber-400">
+                  {resumo.sessoes_pendentes.length}
+                </span>
+              )}
+            </button>
+
             <button
               onClick={() => setAbaAtiva("recibos")}
-              className={`flex min-h-11 items-center justify-center gap-1.5 rounded-lg px-3 text-[13.5px] font-bold transition-all sm:px-4 ${
+              className={`flex min-h-11 items-center justify-center gap-1.5 rounded-lg px-2.5 text-[13px] font-bold transition-all sm:px-4 ${
                 abaAtiva === "recibos"
                   ? "bg-card text-fg shadow-sm"
                   : "text-muted md:hover:text-fg"
@@ -262,28 +327,10 @@ export function FinanceiroView({ resumoInicial }: Props) {
             >
               <Receipt className="h-4 w-4 shrink-0" />
               <span className="sm:hidden">Recibos</span>
-              <span className="hidden sm:inline">Recibos Emitidos</span>
+              <span className="hidden sm:inline">Recibos</span>
               <span className="rounded-full bg-border px-2 py-0.5 text-[11px] font-bold text-fg">
                 {resumo.recibos.length}
               </span>
-            </button>
-
-            <button
-              onClick={() => setAbaAtiva("pendentes")}
-              className={`flex min-h-11 items-center justify-center gap-1.5 rounded-lg px-3 text-[13.5px] font-bold transition-all sm:px-4 ${
-                abaAtiva === "pendentes"
-                  ? "bg-card text-fg shadow-sm"
-                  : "text-muted md:hover:text-fg"
-              }`}
-            >
-              <Clock className="h-4 w-4 shrink-0 text-amber-500" />
-              <span className="sm:hidden">A receber</span>
-              <span className="hidden sm:inline">A Receber (Baixa)</span>
-              {resumo.sessoes_pendentes.length > 0 && (
-                <span className="rounded-full bg-amber-500/20 px-2 py-0.5 text-[11px] font-bold text-amber-400">
-                  {resumo.sessoes_pendentes.length}
-                </span>
-              )}
             </button>
           </div>
 
@@ -324,6 +371,151 @@ export function FinanceiroView({ resumoInicial }: Props) {
           </div>
         </div>
       </div>
+
+      {/* Conteúdo da Aba: Fluxo de Caixa (Pagamentos Recebidos) */}
+      {abaAtiva === "caixa" && (
+        <div className="rounded-2xl border border-border bg-card p-5 shadow-[0_8px_24px_var(--color-shadow)]">
+          <div className="mb-4 flex items-center justify-between">
+            <div>
+              <h2 className="text-[17px] font-bold text-fg">Fluxo de Caixa — Entradas Confirmadas</h2>
+              <p className="text-[13px] text-muted">
+                Todas as baixas de atendimentos confirmadas entram automaticamente aqui e no faturamento do mês
+              </p>
+            </div>
+          </div>
+
+          {pagasFiltradas.length === 0 ? (
+            <div className="flex flex-col items-center justify-center py-16 text-center">
+              <DollarSign className="mb-3 h-12 w-12 text-muted/40" />
+              <p className="text-[15px] font-bold text-fg">Nenhuma baixa registrada ainda</p>
+              <p className="mt-1 max-w-sm text-[13px] text-muted">
+                Ao confirmar o pagamento de uma consulta na aba &quot;A Receber (Baixa)&quot;, o valor aparece automaticamente no fluxo de caixa.
+              </p>
+              {resumo.sessoes_pendentes.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setAbaAtiva("pendentes")}
+                  className="mt-4 rounded-xl bg-emerald-600 px-4 py-2 text-[13.5px] font-bold text-white transition-opacity hover:opacity-90"
+                >
+                  Ver {resumo.sessoes_pendentes.length} sessões a receber
+                </button>
+              )}
+            </div>
+          ) : (
+            <>
+              <ul className="flex flex-col gap-3 md:hidden">
+                {pagasFiltradas.map((sessao) => (
+                  <li
+                    key={sessao.id}
+                    className="flex flex-col gap-2.5 rounded-xl border border-border bg-sidebar/40 p-4"
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <Link
+                          href={`/pacientes/${sessao.paciente_id}`}
+                          className="truncate text-[15px] font-bold text-fg hover:text-accent"
+                        >
+                          {sessao.paciente_nome}
+                        </Link>
+                        <div className="text-[12px] text-muted">
+                          Sessão em {formatDataBrasilia(sessao.data_hora)} · Pago em{" "}
+                          {formatDataBrasilia(sessao.data_pagamento || sessao.data_hora)}
+                        </div>
+                      </div>
+                      <div className="shrink-0 text-right">
+                        <div className="text-[17px] font-extrabold text-emerald-500">
+                          R${" "}
+                          {ocultar(Number(sessao.valor_cobrado ?? 0).toLocaleString("pt-BR", {
+                            minimumFractionDigits: 2,
+                            maximumFractionDigits: 2,
+                          }))}
+                        </div>
+                        {Number(sessao.desconto_valor ?? 0) > 0 && (
+                          <div className="text-[11px] font-bold text-amber-500">
+                            Desc. R$ {Number(sessao.desconto_valor).toLocaleString("pt-BR", { minimumFractionDigits: 2 })}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 text-[12px]">
+                      <span className="rounded-full border border-border bg-card px-2.5 py-0.5 font-semibold text-fg">
+                        {sessao.forma_pagamento || "Pix"}
+                      </span>
+                      {sessao.desconto_motivo && (
+                        <span className="text-muted">{sessao.desconto_motivo}</span>
+                      )}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+
+              <div className="rolagem-contida hidden overflow-x-auto md:block">
+                <table className="w-full border-collapse text-left">
+                  <thead>
+                    <tr className="border-b border-border text-[12px] font-bold uppercase tracking-wider text-muted">
+                      <th className="px-3 py-3">Data Baixa</th>
+                      <th className="px-3 py-3">Paciente</th>
+                      <th className="px-3 py-3">Sessão</th>
+                      <th className="px-3 py-3">Pagamento</th>
+                      <th className="px-3 py-3">Desconto</th>
+                      <th className="px-3 py-3 text-right">Valor Recebido</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border text-[13.5px]">
+                    {pagasFiltradas.map((sessao) => (
+                      <tr key={sessao.id} className="transition-colors hover:bg-sidebar/50">
+                        <td className="whitespace-nowrap px-3 py-3 font-medium text-fg">
+                          {formatDataBrasilia(sessao.data_pagamento || sessao.data_hora)}
+                        </td>
+                        <td className="px-3 py-3">
+                          <Link
+                            href={`/pacientes/${sessao.paciente_id}`}
+                            className="font-bold text-fg hover:text-accent hover:underline"
+                          >
+                            {sessao.paciente_nome}
+                          </Link>
+                        </td>
+                        <td className="whitespace-nowrap px-3 py-3 text-muted">
+                          {formatDataBrasilia(sessao.data_hora)} às {formatHoraBrasilia(sessao.data_hora)}
+                        </td>
+                        <td className="px-3 py-3">
+                          <span className="inline-flex rounded-full border border-border bg-sidebar px-2.5 py-0.5 text-[12px] font-semibold text-fg">
+                            {sessao.forma_pagamento || "Pix"}
+                          </span>
+                        </td>
+                        <td className="px-3 py-3">
+                          {Number(sessao.desconto_valor ?? 0) > 0 ? (
+                            <div>
+                              <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-[11.5px] font-bold text-amber-500">
+                                -R$ {Number(sessao.desconto_valor).toLocaleString("pt-BR", { minimumFractionDigits: 2 })}
+                                {Number(sessao.desconto_percentual ?? 0) > 0 && (
+                                  <> ({Number(sessao.desconto_percentual).toLocaleString("pt-BR", { maximumFractionDigits: 1 })}%)</>
+                                )}
+                              </span>
+                              {sessao.desconto_motivo && (
+                                <div className="mt-0.5 text-[11px] text-muted">{sessao.desconto_motivo}</div>
+                              )}
+                            </div>
+                          ) : (
+                            <span className="text-muted">—</span>
+                          )}
+                        </td>
+                        <td className="whitespace-nowrap px-3 py-3 text-right font-extrabold text-emerald-500">
+                          R${" "}
+                          {ocultar(Number(sessao.valor_cobrado ?? 0).toLocaleString("pt-BR", {
+                            minimumFractionDigits: 2,
+                            maximumFractionDigits: 2,
+                          }))}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          )}
+        </div>
+      )}
 
       {/* Conteúdo da Aba: Recibos Emitidos */}
       {abaAtiva === "recibos" && (
@@ -377,10 +569,10 @@ export function FinanceiroView({ resumoInicial }: Props) {
                     </div>
                     <div className="shrink-0 text-right text-[17px] font-extrabold text-emerald-500">
                       R${" "}
-                      {Number(recibo.valor).toLocaleString("pt-BR", {
+                      {ocultar(Number(recibo.valor).toLocaleString("pt-BR", {
                         minimumFractionDigits: 2,
                         maximumFractionDigits: 2,
-                      })}
+                      }))}
                     </div>
                   </div>
 
@@ -483,7 +675,7 @@ export function FinanceiroView({ resumoInicial }: Props) {
 
                       {/* Valor Total */}
                       <td className="py-3 px-3 text-right font-extrabold text-emerald-400">
-                        R$ {Number(recibo.valor).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                        R$ {ocultar(Number(recibo.valor).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }))}
                       </td>
 
                       {/* Ações */}
@@ -550,64 +742,77 @@ export function FinanceiroView({ resumoInicial }: Props) {
             {/* CELULAR: cartões em vez de tabela de 6 colunas. O botão "Confirmar
                 Pago", que é a ação principal da tela, ficava fora da área visível. */}
             <ul className="flex flex-col gap-3 md:hidden">
-              {pendentesFiltradas.map((sessao) => (
-                <li
-                  key={sessao.id}
-                  className="flex flex-col gap-3 rounded-xl border border-border bg-sidebar/40 p-4"
-                >
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="min-w-0">
+              {pendentesFiltradas.map((sessao) => {
+                const valorEstimado = calcularValorEstimado(sessao, valorPadrao);
+                const temDescontoPadrao =
+                  (sessao.paciente_desconto_percentual ?? 0) > 0 ||
+                  sessao.paciente_valor_personalizado != null;
+                return (
+                  <li
+                    key={sessao.id}
+                    className="flex flex-col gap-3 rounded-xl border border-border bg-sidebar/40 p-4"
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <Link
+                          href={`/pacientes/${sessao.paciente_id}`}
+                          className="-my-2 flex items-center gap-1.5 py-2 text-[15px] font-bold text-fg"
+                        >
+                          <span className="truncate">{sessao.paciente_nome}</span>
+                          <ExternalLink className="h-3.5 w-3.5 shrink-0 text-muted" />
+                        </Link>
+                        <div className="text-[12.5px] text-muted">
+                          {formatTelefoneExibicao(sessao.paciente_telefone)}
+                        </div>
+                      </div>
+                      <div className="shrink-0 text-right">
+                        <div className="text-[17px] font-extrabold text-fg">
+                          R${" "}
+                          {ocultar(valorEstimado.toLocaleString("pt-BR", {
+                            minimumFractionDigits: 2,
+                            maximumFractionDigits: 2,
+                          }))}
+                        </div>
+                        {temDescontoPadrao && (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10.5px] font-bold text-emerald-500">
+                            <Tag className="h-2.5 w-2.5" />
+                            Valor especial
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 text-[12.5px] text-muted">
+                      <span className="font-semibold text-fg">
+                        {formatDataBrasilia(sessao.data_hora)} às {formatHoraBrasilia(sessao.data_hora)}
+                      </span>
+                      <span aria-hidden>·</span>
+                      <span className="capitalize">{sessao.modalidade || "Presencial"}</span>
+                      <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/20 bg-amber-500/10 px-2 py-0.5 text-[11px] font-bold text-amber-500">
+                        <Clock className="h-3 w-3" />
+                        Pendente
+                      </span>
+                    </div>
+
+                    <div className="flex gap-2">
+                      <button
+                        onClick={() => setSessaoParaBaixa(sessao)}
+                        className="flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 text-[13.5px] font-bold text-white active:bg-emerald-700"
+                      >
+                        <Check className="h-4 w-4" />
+                        <span>Dar Baixa / Desconto</span>
+                      </button>
                       <Link
                         href={`/pacientes/${sessao.paciente_id}?aba=recibos`}
-                        // -my-2/py-2: dá altura de toque ao nome sem abrir buraco no cartão
-                        className="-my-2 flex items-center gap-1.5 py-2 text-[15px] font-bold text-fg"
+                        className="flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-border bg-card px-3 text-[13px] font-bold text-fg active:bg-sidebar"
                       >
-                        <span className="truncate">{sessao.paciente_nome}</span>
-                        <ExternalLink className="h-3.5 w-3.5 shrink-0 text-muted" />
+                        <Receipt className="h-4 w-4 text-accent" />
+                        <span>Recibo</span>
                       </Link>
-                      {sessao.paciente_telefone && (
-                        <div className="text-[12.5px] text-muted">{sessao.paciente_telefone}</div>
-                      )}
                     </div>
-                    <div className="shrink-0 text-right text-[17px] font-extrabold text-fg">
-                      R${" "}
-                      {Number(sessao.valor_cobrado || 200).toLocaleString("pt-BR", {
-                        minimumFractionDigits: 2,
-                        maximumFractionDigits: 2,
-                      })}
-                    </div>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 text-[12.5px] text-muted">
-                    <span className="font-semibold text-fg">
-                      {formatDataBrasilia(sessao.data_hora)} às {formatHoraBrasilia(sessao.data_hora)}
-                    </span>
-                    <span aria-hidden>·</span>
-                    <span className="capitalize">{sessao.modalidade || "Presencial"}</span>
-                    <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/20 bg-amber-500/10 px-2 py-0.5 text-[11px] font-bold text-amber-500">
-                      <Clock className="h-3 w-3" />
-                      Pendente
-                    </span>
-                  </div>
-
-                  <div className="flex gap-2">
-                    <button
-                      onClick={() => abrirModalBaixa(sessao)}
-                      className="flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 text-[13.5px] font-bold text-white active:bg-emerald-700"
-                    >
-                      <Check className="h-4 w-4" />
-                      <span>Confirmar Pago</span>
-                    </button>
-                    <Link
-                      href={`/pacientes/${sessao.paciente_id}?aba=recibos`}
-                      className="flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-border bg-card px-3 text-[13px] font-bold text-fg active:bg-sidebar"
-                    >
-                      <Receipt className="h-4 w-4 text-accent" />
-                      <span>Recibo</span>
-                    </Link>
-                  </div>
-                </li>
-              ))}
+                  </li>
+                );
+              })}
             </ul>
 
             <div className="rolagem-contida hidden overflow-x-auto md:block">
@@ -623,69 +828,79 @@ export function FinanceiroView({ resumoInicial }: Props) {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border text-[13.5px]">
-                  {pendentesFiltradas.map((sessao) => (
-                    <tr key={sessao.id} className="hover:bg-sidebar/50 transition-colors">
-                      {/* Data & Horário */}
-                      <td className="py-3 px-3 text-fg font-medium">
-                        <div className="font-bold">{formatDataBrasilia(sessao.data_hora)}</div>
-                        <div className="text-[12px] text-muted">{formatHoraBrasilia(sessao.data_hora)}</div>
-                      </td>
+                  {pendentesFiltradas.map((sessao) => {
+                    const valorEstimado = calcularValorEstimado(sessao, valorPadrao);
+                    const temDescontoPadrao =
+                      (sessao.paciente_desconto_percentual ?? 0) > 0 ||
+                      sessao.paciente_valor_personalizado != null;
+                    return (
+                      <tr key={sessao.id} className="hover:bg-sidebar/50 transition-colors">
+                        <td className="py-3 px-3 text-fg font-medium">
+                          <div className="font-bold">{formatDataBrasilia(sessao.data_hora)}</div>
+                          <div className="text-[12px] text-muted">{formatHoraBrasilia(sessao.data_hora)}</div>
+                        </td>
 
-                      {/* Paciente */}
-                      <td className="py-3 px-3">
-                        <Link
-                          href={`/pacientes/${sessao.paciente_id}?aba=recibos`}
-                          className="font-bold text-fg hover:text-accent hover:underline inline-flex items-center gap-1.5"
-                        >
-                          <span>{sessao.paciente_nome}</span>
-                          <ExternalLink className="h-3 w-3 text-muted" />
-                        </Link>
-                        {sessao.paciente_telefone && (
-                          <div className="text-[11.5px] text-muted">{sessao.paciente_telefone}</div>
-                        )}
-                      </td>
-
-                      {/* Modalidade */}
-                      <td className="py-3 px-3 text-muted capitalize">
-                        {sessao.modalidade || "Presencial"}
-                      </td>
-
-                      {/* Status da Sessão */}
-                      <td className="py-3 px-3">
-                        <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/10 border border-amber-500/20 px-2 py-0.5 text-[11px] font-bold text-amber-400">
-                          <Clock className="h-3 w-3" />
-                          <span>Pendente</span>
-                        </span>
-                      </td>
-
-                      {/* Valor Estimado */}
-                      <td className="py-3 px-3 text-right font-extrabold text-fg">
-                        R$ {Number(sessao.valor_cobrado || 200).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                      </td>
-
-                      {/* Ação: Dar Baixa */}
-                      <td className="py-3 px-3 text-right">
-                        <div className="flex items-center justify-end gap-2">
-                          <button
-                            onClick={() => abrirModalBaixa(sessao)}
-                            className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-[12.5px] font-bold text-white transition-colors hover:bg-emerald-500"
-                          >
-                            <Check className="h-3.5 w-3.5" />
-                            <span>Confirmar Pago</span>
-                          </button>
-
+                        <td className="py-3 px-3">
                           <Link
-                            href={`/pacientes/${sessao.paciente_id}?aba=recibos`}
-                            className="inline-flex items-center gap-1 rounded-lg border border-border bg-sidebar px-2.5 py-1.5 text-[12px] font-bold text-fg transition-colors hover:bg-card hover:border-accent"
-                            title="Emitir recibo para este paciente"
+                            href={`/pacientes/${sessao.paciente_id}`}
+                            className="font-bold text-fg hover:text-accent hover:underline inline-flex items-center gap-1.5"
                           >
-                            <Receipt className="h-3.5 w-3.5 text-accent" />
-                            <span>Emitir Recibo</span>
+                            <span>{sessao.paciente_nome}</span>
+                            <ExternalLink className="h-3 w-3 text-muted" />
                           </Link>
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
+                          <div className="text-[11.5px] text-muted">
+                            {formatTelefoneExibicao(sessao.paciente_telefone)}
+                          </div>
+                        </td>
+
+                        <td className="py-3 px-3 text-muted capitalize">
+                          {sessao.modalidade || "Presencial"}
+                        </td>
+
+                        <td className="py-3 px-3">
+                          <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/10 border border-amber-500/20 px-2 py-0.5 text-[11px] font-bold text-amber-400">
+                            <Clock className="h-3 w-3" />
+                            <span>Pendente</span>
+                          </span>
+                        </td>
+
+                        <td className="py-3 px-3 text-right">
+                          <div className="font-extrabold text-fg">
+                            R$ {ocultar(valorEstimado.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }))}
+                          </div>
+                          {temDescontoPadrao && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10.5px] font-bold text-emerald-500">
+                              <Tag className="h-2.5 w-2.5" />
+                              {sessao.paciente_valor_personalizado != null
+                                ? "Valor acordado"
+                                : `-${Number(sessao.paciente_desconto_percentual)}%`}
+                            </span>
+                          )}
+                        </td>
+
+                        <td className="py-3 px-3 text-right">
+                          <div className="flex items-center justify-end gap-2">
+                            <button
+                              onClick={() => setSessaoParaBaixa(sessao)}
+                              className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-[12.5px] font-bold text-white transition-colors hover:bg-emerald-500"
+                            >
+                              <Check className="h-3.5 w-3.5" />
+                              <span>Dar Baixa / Desconto</span>
+                            </button>
+
+                            <Link
+                              href={`/pacientes/${sessao.paciente_id}?aba=recibos`}
+                              className="inline-flex items-center gap-1 rounded-lg border border-border bg-sidebar px-2.5 py-1.5 text-[12px] font-bold text-fg transition-colors hover:bg-card hover:border-accent"
+                              title="Emitir recibo para este paciente"
+                            >
+                              <Receipt className="h-3.5 w-3.5 text-accent" />
+                              <span>Recibo</span>
+                            </Link>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -694,97 +909,13 @@ export function FinanceiroView({ resumoInicial }: Props) {
         </div>
       )}
 
-      {/* Modal Rápido de Confirmação de Baixa */}
-      {sessaoParaBaixa && (
-        // No celular sobe do rodapé (items-end) e não passa de 85% da altura visível:
-        // com o teclado aberto o modal centralizado ficava cortado sem rolagem.
-        <div className="animar-fundo fixed inset-0 z-50 flex items-end justify-center bg-black/70 p-0 backdrop-blur-sm sm:items-center sm:p-4">
-          <div className="animar-folha rolagem-contida max-h-[85dvh] w-full max-w-md overflow-y-auto rounded-t-2xl border border-border bg-card p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] shadow-2xl sm:rounded-2xl sm:pb-6">
-            <div className="flex items-center justify-between pb-4 border-b border-border">
-              <div className="flex items-center gap-2">
-                <DollarSign className="h-5 w-5 text-emerald-400" />
-                <h3 className="text-[17px] font-bold text-fg">Confirmar Pagamento</h3>
-              </div>
-              <button
-                onClick={() => setSessaoParaBaixa(null)}
-                aria-label="Fechar"
-                className="-mr-2 flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-muted transition-colors active:bg-sidebar md:hover:bg-sidebar md:hover:text-fg"
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-
-            {sucessoBaixa ? (
-              <div className="py-8 text-center">
-                <CheckCircle2 className="mx-auto h-12 w-12 text-emerald-400 mb-2" />
-                <p className="text-[15px] font-bold text-fg">{sucessoBaixa}</p>
-              </div>
-            ) : (
-              <div className="mt-4 flex flex-col gap-4">
-                <div className="rounded-xl border border-border bg-sidebar p-3 text-[13px]">
-                  <div className="text-muted">Paciente</div>
-                  <div className="font-bold text-fg text-[14.5px]">{sessaoParaBaixa.paciente_nome}</div>
-                  <div className="mt-1 text-muted">
-                    Sessão em {formatDataBrasilia(sessaoParaBaixa.data_hora)} às {formatHoraBrasilia(sessaoParaBaixa.data_hora)}
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-[12.5px] font-bold text-fg mb-1">
-                    Valor Recebido (R$) *
-                  </label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    value={valorBaixa}
-                    onChange={(e) => setValorBaixa(e.target.value)}
-                    inputMode="decimal"
-                    className="min-h-11 w-full rounded-xl border border-border bg-sidebar px-3 py-2 text-[14px] font-bold text-fg focus:border-accent focus:outline-none"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-[12.5px] font-bold text-fg mb-1">
-                    Forma de Pagamento *
-                  </label>
-                  <select
-                    value={formaPagamento}
-                    onChange={(e) => setFormaPagamento(e.target.value)}
-                    className="min-h-11 w-full rounded-xl border border-border bg-sidebar px-3 py-2 text-[13.5px] text-fg focus:border-accent focus:outline-none"
-                  >
-                    <option value="Pix">Pix</option>
-                    <option value="Cartão de Crédito">Cartão de Crédito</option>
-                    <option value="Cartão de Débito">Cartão de Débito</option>
-                    <option value="Dinheiro">Dinheiro</option>
-                    <option value="Transferência Bancária">Transferência Bancária</option>
-                  </select>
-                </div>
-
-                {/* No celular os dois botões ocupam a largura toda e a ação principal
-                    vem por último (perto do polegar); do sm pra cima volta ao canto. */}
-                <div className="mt-2 flex items-center gap-3 border-t border-border pt-3 sm:justify-end">
-                  <button
-                    type="button"
-                    onClick={() => setSessaoParaBaixa(null)}
-                    disabled={salvandoBaixa}
-                    className="min-h-11 flex-1 rounded-xl border border-border px-4 text-[14px] font-semibold text-muted transition-colors active:bg-sidebar sm:flex-none sm:border-0 md:hover:text-fg"
-                  >
-                    Cancelar
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleConfirmarBaixa}
-                    disabled={salvandoBaixa}
-                    className="min-h-11 flex-1 rounded-xl bg-emerald-600 px-5 text-[14px] font-bold text-white transition-opacity hover:opacity-90 disabled:opacity-50 sm:flex-none"
-                  >
-                    {salvandoBaixa ? "Confirmando..." : "Confirmar Baixa"}
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
-        </div>
-      )}
+      {/* Modal Rápido de Confirmação de Baixa com Desconto */}
+      <ModalBaixaPagamento
+        sessao={sessaoParaBaixa}
+        valorConsultaPadrao={valorPadrao}
+        onFechar={() => setSessaoParaBaixa(null)}
+        onConfirmado={handleBaixaConfirmada}
+      />
     </div>
   );
 }

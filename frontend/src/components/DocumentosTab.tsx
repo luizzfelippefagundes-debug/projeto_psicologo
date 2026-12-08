@@ -14,6 +14,8 @@ import {
   Trash2,
   Paperclip,
   Calendar,
+  Sparkles,
+  Loader2,
 } from "lucide-react";
 import type { DocumentoPsicologico, Laudo } from "@/lib/api";
 import { formatDataHoraBrasilia } from "@/lib/format";
@@ -84,7 +86,28 @@ export function DocumentosTab({
   const [dataEmissao, setDataEmissao] = useState(dataHojeISO);
   const [conteudo, setConteudo] = useState(obterTextoPadrao("declaracao_comparecimento", pacienteNome, dataHojeStr));
   const [salvando, setSalvando] = useState(false);
+  const [gerandoRelatorioCFP, setGerandoRelatorioCFP] = useState(false);
   const [copiadoId, setCopiadoId] = useState<number | null>(null);
+
+  async function handleGerarRelatorioCFP() {
+    setGerandoRelatorioCFP(true);
+    try {
+      const res = await fetch(`${API_URL}/pacientes/${pacienteId}/relatorio-cfp`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ finalidade: titulo || "Acompanhamento psicoterapêutico" }),
+      });
+      if (res.ok) {
+        const d = await res.json();
+        if (d.conteudo_texto) setConteudo(d.conteudo_texto);
+      } else {
+        alert("Não foi possível gerar o relatório automático agora.");
+      }
+    } finally {
+      setGerandoRelatorioCFP(false);
+    }
+  }
 
   function trocarTipo(novoTipo: string) {
     setTipo(novoTipo);
@@ -301,15 +324,32 @@ export function DocumentosTab({
           </div>
 
           <div>
-            <div className="flex items-center justify-between mb-1">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
               <label className="text-xs font-semibold text-fg">Texto do Documento (Editável)</label>
-              <button
-                type="button"
-                onClick={() => setConteudo(obterTextoPadrao(tipo, pacienteNome, dataHojeStr))}
-                className="text-[11px] text-accent hover:underline"
-              >
-                Restaurar Modelo CFP
-              </button>
+              <div className="flex items-center gap-3">
+                {tipo === "relatorio_psicologico" && (
+                  <button
+                    type="button"
+                    disabled={gerandoRelatorioCFP}
+                    onClick={handleGerarRelatorioCFP}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-accent-soft px-2.5 py-1 text-[11px] font-bold text-accent-dark hover:opacity-90 disabled:opacity-50"
+                  >
+                    {gerandoRelatorioCFP ? (
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                    ) : (
+                      <Sparkles className="h-3 w-3" />
+                    )}
+                    Gerar com IA (Norma CRP 06/2019)
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setConteudo(obterTextoPadrao(tipo, pacienteNome, dataHojeStr))}
+                  className="text-[11px] text-accent hover:underline"
+                >
+                  Restaurar Modelo CFP
+                </button>
+              </div>
             </div>
             <textarea
               rows={8}

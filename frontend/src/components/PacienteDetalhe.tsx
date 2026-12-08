@@ -8,16 +8,19 @@ import {
   Check,
   CheckCircle2,
   Copy,
+  DollarSign,
   Edit3,
   ExternalLink,
   Mail,
   MessageCircle,
+  Percent,
   Phone,
   Plus,
   Radio,
   ShieldCheck,
   Sparkles,
   Stethoscope,
+  Tag,
   Users,
   XCircle,
   type LucideIcon,
@@ -34,9 +37,13 @@ import { ContratosTab } from "@/components/ContratosTab";
 import { DiarioEmocionalTab } from "@/components/DiarioEmocionalTab";
 import { ModalEditarPaciente } from "@/components/ModalEditarPaciente";
 import { ModeloDeLaudoTab } from "@/components/ModeloDeLaudoTab";
+import { CalendarioPaciente } from "@/components/CalendarioPaciente";
+import { ModalBaixaPagamento, type SessaoParaBaixa } from "@/components/ModalBaixaPagamento";
+import { Modal } from "@/components/Modal";
 import type { EvolucaoProntuario, DocumentoPsicologico, Recibo, Profissional, PacoteSessao } from "@/lib/api";
 import {
   formatDataHoraBrasilia,
+  formatTelefoneExibicao,
   labelProcedimento,
   type AnamneseDetalhe,
   type Paciente,
@@ -95,7 +102,40 @@ export function PacienteDetalhe({
   profissional?: Profissional | null;
 }) {
   const [pacienteAtual, setPacienteAtual] = useState<Paciente>(paciente);
+  const [sessoesLista, setSessoesLista] = useState<SessaoHistorico[]>(sessoes);
   const [modalEditarAberto, setModalEditarAberto] = useState(false);
+  const [modalDescontoAberto, setModalDescontoAberto] = useState(false);
+  const [modoDescontoPaciente, setModoDescontoPaciente] = useState<"percentual" | "valor">(
+    paciente.valor_sessao_personalizado != null ? "valor" : "percentual"
+  );
+  const [descontoPctInput, setDescontoPctInput] = useState(
+    String(paciente.desconto_padrao_percentual ?? 0)
+  );
+  const [valorPersonalizadoInput, setValorPersonalizadoInput] = useState(
+    paciente.valor_sessao_personalizado != null ? String(paciente.valor_sessao_personalizado) : ""
+  );
+  const [salvandoDesconto, setSalvandoDesconto] = useState(false);
+  const [alternandoStatus, setAlternandoStatus] = useState(false);
+  const [sessaoParaBaixa, setSessaoParaBaixa] = useState<SessaoParaBaixa | null>(null);
+
+  async function alternarStatusPaciente() {
+    const novoStatus = pacienteAtual.status === "ativo" ? "inativo" : "ativo";
+    setAlternandoStatus(true);
+    try {
+      const res = await fetch(`${API_URL}/pacientes/${pacienteAtual.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ status: novoStatus }),
+      });
+      if (res.ok) {
+        const atualizado = await res.json();
+        setPacienteAtual((prev) => ({ ...prev, status: atualizado.status ?? novoStatus }));
+      }
+    } finally {
+      setAlternandoStatus(false);
+    }
+  }
   const [aba, setAba] = useState<Aba>("Visão geral");
   const [anotacoes, setAnotacoes] = useState(pacienteAtual.anotacoes ?? "");
   const [salvandoAnotacoes, setSalvandoAnotacoes] = useState(false);
@@ -142,7 +182,90 @@ export function PacienteDetalhe({
     });
   }
 
-  const digitosTelefone = pacienteAtual.telefone.replace(/\D/g, "");
+  const valorConsultaPadrao = profissional?.valor_consulta ?? 200;
+
+  function abrirModalDesconto() {
+    setModoDescontoPaciente(pacienteAtual.valor_sessao_personalizado != null ? "valor" : "percentual");
+    setDescontoPctInput(String(pacienteAtual.desconto_padrao_percentual ?? 0));
+    setValorPersonalizadoInput(
+      pacienteAtual.valor_sessao_personalizado != null
+        ? String(pacienteAtual.valor_sessao_personalizado)
+        : String(valorConsultaPadrao)
+    );
+    setModalDescontoAberto(true);
+  }
+
+  async function salvarDescontoPaciente(e: React.FormEvent) {
+    e.preventDefault();
+    setSalvandoDesconto(true);
+    try {
+      const payload =
+        modoDescontoPaciente === "valor"
+          ? {
+              valor_sessao_personalizado: valorPersonalizadoInput.trim()
+                ? Math.max(0, parseFloat(valorPersonalizadoInput.replace(",", ".")) || 0)
+                : null,
+              desconto_padrao_percentual: 0,
+            }
+          : {
+              desconto_padrao_percentual: Math.min(
+                100,
+                Math.max(0, parseFloat(descontoPctInput.replace(",", ".")) || 0)
+              ),
+              valor_sessao_personalizado: null,
+            };
+
+      const res = await fetch(`${API_URL}/pacientes/${pacienteAtual.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) throw new Error("Falha ao salvar desconto");
+      const atualizado = await res.json();
+      setPacienteAtual((prev) => ({
+        ...prev,
+        desconto_padrao_percentual: atualizado.desconto_padrao_percentual ?? payload.desconto_padrao_percentual,
+        valor_sessao_personalizado: atualizado.valor_sessao_personalizado ?? payload.valor_sessao_personalizado,
+      }));
+      setModalDescontoAberto(false);
+    } catch {
+      alert("Não foi possível salvar o desconto deste paciente.");
+    } finally {
+      setSalvandoDesconto(false);
+    }
+  }
+
+  function abrirBaixaSessao(s: SessaoHistorico) {
+    setSessaoParaBaixa({
+      id: s.id,
+      data_hora: s.data_hora,
+      paciente_nome: pacienteAtual.nome,
+      valor_cobrado: s.valor_cobrado,
+      desconto_percentual: s.desconto_percentual,
+      desconto_valor: s.desconto_valor,
+      desconto_motivo: s.desconto_motivo,
+      paciente_desconto_percentual: pacienteAtual.desconto_padrao_percentual,
+      paciente_valor_personalizado: pacienteAtual.valor_sessao_personalizado,
+    });
+  }
+
+  const temDescontoPaciente =
+    (pacienteAtual.desconto_padrao_percentual ?? 0) > 0 ||
+    pacienteAtual.valor_sessao_personalizado != null;
+
+  const valorComDescontoPaciente =
+    pacienteAtual.valor_sessao_personalizado != null
+      ? Number(pacienteAtual.valor_sessao_personalizado)
+      : Number(
+          (
+            valorConsultaPadrao *
+            (1 - Number(pacienteAtual.desconto_padrao_percentual ?? 0) / 100)
+          ).toFixed(2)
+        );
+
+  const telLimpo = formatTelefoneExibicao(pacienteAtual.telefone);
+  const digitosTelefone = telLimpo === "Sem telefone" ? "" : pacienteAtual.telefone.replace(/\D/g, "");
   const linkWhatsapp = digitosTelefone
     ? `https://wa.me/${digitosTelefone.length <= 11 ? `55${digitosTelefone}` : digitosTelefone}`
     : null;
@@ -157,6 +280,148 @@ export function PacienteDetalhe({
         onFechar={() => setModalEditarAberto(false)}
         onSalvo={(atualizado) => setPacienteAtual(atualizado)}
       />
+
+      <ModalBaixaPagamento
+        sessao={sessaoParaBaixa}
+        valorConsultaPadrao={valorConsultaPadrao}
+        onFechar={() => setSessaoParaBaixa(null)}
+        onConfirmado={(resultado) => {
+          setSessoesLista((prev) =>
+            prev.map((s) =>
+              s.id === resultado.sessaoId
+                ? {
+                    ...s,
+                    status_pagamento: "pago",
+                    valor_cobrado: resultado.valorCobrado,
+                    forma_pagamento: resultado.formaPagamento,
+                    data_pagamento: resultado.dataPagamento,
+                    desconto_valor: resultado.descontoValor,
+                    desconto_percentual: resultado.descontoPercentual,
+                    desconto_motivo: resultado.descontoMotivo,
+                  }
+                : s
+            )
+          );
+        }}
+      />
+
+      <Modal
+        open={modalDescontoAberto}
+        onClose={() => setModalDescontoAberto(false)}
+        title="Desconto / Valor do Paciente"
+      >
+        <form onSubmit={salvarDescontoPaciente} className="flex flex-col gap-4">
+          <p className="text-[13px] text-muted">
+            Configure um desconto padrão ou valor diferenciado para <strong>{pacienteAtual.nome}</strong>.
+            Ele será preenchido automaticamente ao dar baixa nos atendimentos.
+          </p>
+
+          <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-border bg-sidebar p-1">
+            <button
+              type="button"
+              onClick={() => setModoDescontoPaciente("percentual")}
+              className={`rounded-lg px-3 py-2 text-[12.5px] font-bold transition-colors ${
+                modoDescontoPaciente === "percentual"
+                  ? "bg-card text-fg shadow-sm"
+                  : "text-muted hover:text-fg"
+              }`}
+            >
+              Desconto em %
+            </button>
+            <button
+              type="button"
+              onClick={() => setModoDescontoPaciente("valor")}
+              className={`rounded-lg px-3 py-2 text-[12.5px] font-bold transition-colors ${
+                modoDescontoPaciente === "valor"
+                  ? "bg-card text-fg shadow-sm"
+                  : "text-muted hover:text-fg"
+              }`}
+            >
+              Valor Fixo (R$)
+            </button>
+          </div>
+
+          {modoDescontoPaciente === "percentual" ? (
+            <div className="flex flex-col gap-3">
+              <div className="flex flex-wrap gap-1.5">
+                {[0, 5, 10, 15, 20, 25, 30, 50].map((pct) => (
+                  <button
+                    key={pct}
+                    type="button"
+                    onClick={() => setDescontoPctInput(String(pct))}
+                    className={`rounded-full px-3 py-1.5 text-[12px] font-bold transition-colors ${
+                      Number(descontoPctInput) === pct
+                        ? "bg-accent text-white"
+                        : "border border-border bg-sidebar text-muted hover:border-accent hover:text-fg"
+                    }`}
+                  >
+                    {pct === 0 ? "Sem desconto" : `${pct}%`}
+                  </button>
+                ))}
+              </div>
+              <div className="relative">
+                <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted">
+                  <Percent className="h-4 w-4" />
+                </span>
+                <input
+                  type="number"
+                  min={0}
+                  max={100}
+                  step="0.5"
+                  value={descontoPctInput}
+                  onChange={(e) => setDescontoPctInput(e.target.value)}
+                  className="min-h-11 w-full rounded-xl border border-border bg-sidebar pl-9 pr-3 py-2 text-[14px] font-bold text-fg outline-none focus:border-accent"
+                />
+              </div>
+              <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/5 px-3.5 py-2.5 text-[13px]">
+                Valor da sessão (tabela R$ {valorConsultaPadrao.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}):{" "}
+                <strong className="text-emerald-500">
+                  R${" "}
+                  {(
+                    valorConsultaPadrao *
+                    (1 - Math.min(100, Math.max(0, parseFloat(descontoPctInput) || 0)) / 100)
+                  ).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                </strong>
+              </div>
+            </div>
+          ) : (
+            <div className="flex flex-col gap-2">
+              <label className="text-[12.5px] font-bold text-fg">
+                Valor acordado por sessão (R$)
+              </label>
+              <input
+                type="number"
+                min={0}
+                step="0.01"
+                value={valorPersonalizadoInput}
+                onChange={(e) => setValorPersonalizadoInput(e.target.value)}
+                placeholder={valorConsultaPadrao.toFixed(2)}
+                className="min-h-11 w-full rounded-xl border border-border bg-sidebar px-3.5 py-2 text-[14px] font-bold text-fg outline-none focus:border-accent"
+              />
+              <p className="text-[12px] text-muted">
+                Valor padrão da clínica: R$ {valorConsultaPadrao.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}.
+              </p>
+            </div>
+          )}
+
+          <div className="flex justify-end gap-2 border-t border-border pt-3">
+            <button
+              type="button"
+              onClick={() => setModalDescontoAberto(false)}
+              className="rounded-xl border border-border px-4 py-2 text-[13px] font-semibold text-muted hover:text-fg"
+            >
+              Cancelar
+            </button>
+            <button
+              type="submit"
+              disabled={salvandoDesconto}
+              className="rounded-xl bg-accent px-5 py-2 text-[13px] font-bold text-white hover:bg-accent-dark disabled:opacity-60"
+            >
+              {salvandoDesconto ? "Salvando..." : "Salvar Desconto"}
+            </button>
+          </div>
+        </form>
+      </Modal>
 
       <div className="mb-6 rounded-[28px] border border-border bg-card p-5 shadow-[0_8px_24px_var(--color-shadow)] sm:p-8">
         <div>
@@ -183,11 +448,49 @@ export function PacienteDetalhe({
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
+                  onClick={abrirModalDesconto}
+                  className={`flex shrink-0 items-center gap-2 rounded-xl border px-4 py-2.5 text-[11.5px] font-extrabold uppercase tracking-wider transition-colors shadow-sm ${
+                    temDescontoPaciente
+                      ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-500 hover:bg-emerald-500 hover:text-white"
+                      : "border-border bg-card text-fg hover:border-accent hover:text-accent"
+                  }`}
+                >
+                  <Tag className="h-4 w-4" strokeWidth={2.25} />
+                  {temDescontoPaciente
+                    ? pacienteAtual.valor_sessao_personalizado != null
+                      ? `Valor R$ ${Number(pacienteAtual.valor_sessao_personalizado).toLocaleString("pt-BR", { minimumFractionDigits: 2 })}`
+                      : `Desconto ${Number(pacienteAtual.desconto_padrao_percentual)}%`
+                    : "Dar Desconto"}
+                </button>
+                <button
+                  type="button"
                   onClick={() => setModalEditarAberto(true)}
                   className="flex shrink-0 items-center gap-2 rounded-xl border border-border bg-card px-4 py-2.5 text-[11.5px] font-extrabold uppercase tracking-wider text-fg transition-colors hover:border-accent hover:text-accent shadow-sm"
                 >
                   <Edit3 className="h-4 w-4" strokeWidth={2.25} />
                   Editar Dados
+                </button>
+                <button
+                  type="button"
+                  disabled={alternandoStatus}
+                  onClick={alternarStatusPaciente}
+                  className={`flex shrink-0 items-center gap-2 rounded-xl border px-4 py-2.5 text-[11.5px] font-extrabold uppercase tracking-wider transition-colors shadow-sm disabled:opacity-50 ${
+                    pacienteAtual.status === "ativo"
+                      ? "border-border bg-card text-muted hover:border-red-500/40 hover:text-red-500"
+                      : "border-emerald-500/35 bg-emerald-500/10 text-emerald-600 hover:bg-emerald-500 hover:text-white"
+                  }`}
+                >
+                  {pacienteAtual.status === "ativo" ? (
+                    <>
+                      <XCircle className="h-4 w-4" strokeWidth={2.25} />
+                      Desativar
+                    </>
+                  ) : (
+                    <>
+                      <CheckCircle2 className="h-4 w-4" strokeWidth={2.25} />
+                      Reativar
+                    </>
+                  )}
                 </button>
                 {linkWhatsapp && (
                   <a
@@ -215,7 +518,7 @@ export function PacienteDetalhe({
             </div>
 
             <div className="mt-7 grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
-              <InfoTile Icon={Phone} label="Telefone" valor={pacienteAtual.telefone} />
+              <InfoTile Icon={Phone} label="Telefone" valor={telLimpo} />
               <InfoTile Icon={Mail} label="E-mail" valor={pacienteAtual.email ?? "—"} />
               <InfoTile Icon={Cake} label="Nascimento" valor={formatNascimento(pacienteAtual.data_nascimento)} />
               <InfoTile
@@ -230,6 +533,29 @@ export function PacienteDetalhe({
                 valor={pacienteAtual.proxima_sessao ? formatDataHoraBrasilia(pacienteAtual.proxima_sessao) : "—"}
               />
             </div>
+            {temDescontoPaciente && (
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-emerald-500/25 bg-emerald-500/5 px-4 py-3 text-[13px]">
+                <span className="font-semibold text-fg">
+                  Condição especial ativa:{" "}
+                  <strong className="text-emerald-500">
+                    R$ {valorComDescontoPaciente.toLocaleString("pt-BR", { minimumFractionDigits: 2 })} / sessão
+                  </strong>
+                  {pacienteAtual.desconto_padrao_percentual ? (
+                    <span className="ml-1.5 text-muted">
+                      ({Number(pacienteAtual.desconto_padrao_percentual)}% de desconto sobre R${" "}
+                      {valorConsultaPadrao.toLocaleString("pt-BR", { minimumFractionDigits: 2 })})
+                    </span>
+                  ) : null}
+                </span>
+                <button
+                  type="button"
+                  onClick={abrirModalDesconto}
+                  className="text-[12px] font-bold text-accent hover:underline"
+                >
+                  Alterar
+                </button>
+              </div>
+            )}
           </div>
         </div>
 
@@ -290,14 +616,14 @@ export function PacienteDetalhe({
         </div>
       </div>
 
-      <div className="mb-6 overflow-x-auto rounded-2xl border border-border bg-card p-1.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-        <div className="flex min-w-max gap-1 sm:min-w-0 sm:justify-between">
+      <div className="mb-6 overflow-x-auto rounded-2xl border border-border bg-card p-1.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden md:overflow-visible">
+        <div className="flex min-w-max gap-1 md:min-w-0 md:flex-wrap">
           {ABAS.map((a) => (
             <button
               key={a}
               type="button"
               onClick={() => setAba(a)}
-              className={`shrink-0 whitespace-nowrap rounded-xl px-4 py-2.5 text-[11.5px] font-extrabold uppercase tracking-wider transition-colors sm:flex-1 ${
+              className={`shrink-0 whitespace-nowrap rounded-xl px-3.5 py-2 text-[11.5px] font-extrabold uppercase tracking-wider transition-colors ${
                 aba === a ? "bg-accent text-white shadow-sm" : "text-muted hover:text-fg"
               }`}
             >
@@ -321,22 +647,27 @@ export function PacienteDetalhe({
             <StatCard
               Icon={CalendarDays}
               label="Total de sessões"
-              valor={sessoes.length}
+              valor={sessoesLista.length}
               cor="var(--color-accent)"
             />
             <StatCard
               Icon={CheckCircle2}
               label="Sessões concluídas"
-              valor={sessoes.filter((s) => s.status === "concluida").length}
+              valor={sessoesLista.filter((s) => s.status === "concluida").length}
               cor="var(--chart-aqua)"
             />
             <StatCard
               Icon={XCircle}
               label="Sessões canceladas"
-              valor={sessoes.filter((s) => s.status === "cancelada").length}
+              valor={sessoesLista.filter((s) => s.status === "cancelada").length}
               cor="var(--chart-orange)"
             />
           </div>
+
+          <CalendarioPaciente
+            sessoes={sessoesLista}
+            onDarBaixa={abrirBaixaSessao}
+          />
 
           <div className="flex items-center gap-4 rounded-2xl border border-border bg-card p-5 shadow-[0_8px_24px_var(--color-shadow)]">
             <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent-dark">
@@ -414,44 +745,80 @@ export function PacienteDetalhe({
       )}
 
       {aba === "Histórico de sessões" && (
-        <div className="rounded-2xl border border-border bg-card shadow-[0_8px_24px_var(--color-shadow)]">
-          {sessoes.length === 0 ? (
-            <p className="p-6 text-center text-[14px] text-muted">
-              Nenhuma sessão registrada ainda.
-            </p>
-          ) : (
-            <ul>
-              {sessoes.map((s) => (
-                <li
-                  key={s.id}
-                  className="border-b border-border px-4 py-3 last:border-0 sm:px-6 sm:py-4"
-                >
-                  <div className="flex items-start justify-between gap-3">
-                    <p className="text-[14px] font-bold">{formatDataHoraBrasilia(s.data_hora)}</p>
-                    <span
-                      className={`shrink-0 rounded-full px-2.5 py-0.5 text-[11.5px] font-bold ${
-                        s.status === "confirmada"
-                          ? "bg-accent-soft text-accent-dark"
-                          : s.status === "concluida"
-                            ? "bg-black/5 text-muted"
-                            : s.status === "reservado"
-                              ? "bg-gold-soft text-gold"
-                              : "bg-red-500/10 text-red-600"
-                      }`}
+        <div className="flex flex-col gap-4">
+          <CalendarioPaciente
+            sessoes={sessoesLista}
+            onDarBaixa={abrirBaixaSessao}
+          />
+          <div className="rounded-2xl border border-border bg-card shadow-[0_8px_24px_var(--color-shadow)]">
+            {sessoesLista.length === 0 ? (
+              <p className="p-6 text-center text-[14px] text-muted">
+                Nenhuma sessão registrada ainda.
+              </p>
+            ) : (
+              <ul>
+                {sessoesLista.map((s) => {
+                  const pago = s.status_pagamento === "pago";
+                  const podeDarBaixa =
+                    !pago && s.status !== "cancelada" && s.status !== "nao_compareceu";
+                  return (
+                    <li
+                      key={s.id}
+                      className="border-b border-border px-4 py-3.5 last:border-0 sm:px-6 sm:py-4"
                     >
-                      {STATUS_SESSAO_LABEL[s.status]}
-                    </span>
-                  </div>
-                  <p className="mt-0.5 text-[12.5px] text-muted">
-                    {s.modalidade === "presencial" ? "Presencial" : "Teleconsulta"} · {s.local_nome} · {s.duracao_minutos} min
-                  </p>
-                  {s.observacoes && (
-                    <p className="mt-1 text-[13px] text-fg">{s.observacoes}</p>
-                  )}
-                </li>
-              ))}
-            </ul>
-          )}
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div>
+                          <p className="text-[14px] font-bold">{formatDataHoraBrasilia(s.data_hora)}</p>
+                          <p className="mt-0.5 text-[12.5px] text-muted">
+                            {s.modalidade === "presencial" ? "Presencial" : "Teleconsulta"} · {s.local_nome} · {s.duracao_minutos} min
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          {pago ? (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[11.5px] font-bold text-emerald-500">
+                              <CheckCircle2 className="h-3 w-3" />
+                              Pago
+                              {s.valor_cobrado != null && (
+                                <> · R$ {Number(s.valor_cobrado).toLocaleString("pt-BR", { minimumFractionDigits: 2 })}</>
+                              )}
+                              {Number(s.desconto_valor ?? 0) > 0 && (
+                                <> (-{Number(s.desconto_percentual ?? 0).toLocaleString("pt-BR", { maximumFractionDigits: 1 })}%)</>
+                              )}
+                            </span>
+                          ) : podeDarBaixa ? (
+                            <button
+                              type="button"
+                              onClick={() => abrirBaixaSessao(s)}
+                              className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-[11.5px] font-bold text-white transition-opacity hover:opacity-90"
+                            >
+                              <DollarSign className="h-3 w-3" />
+                              Dar baixa / Desconto
+                            </button>
+                          ) : null}
+                          <span
+                            className={`shrink-0 rounded-full px-2.5 py-0.5 text-[11.5px] font-bold ${
+                              s.status === "confirmada"
+                                ? "bg-accent-soft text-accent-dark"
+                                : s.status === "concluida"
+                                  ? "bg-black/5 text-muted"
+                                  : s.status === "reservado"
+                                    ? "bg-gold-soft text-gold"
+                                    : "bg-red-500/10 text-red-600"
+                            }`}
+                          >
+                            {STATUS_SESSAO_LABEL[s.status]}
+                          </span>
+                        </div>
+                      </div>
+                      {s.observacoes && (
+                        <p className="mt-1.5 text-[13px] text-fg">{s.observacoes}</p>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </div>
         </div>
       )}
 
