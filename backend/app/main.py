@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 import asyncpg
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, Response, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 import anthropic
 from google import genai
 from google.genai import types as genai_types
@@ -63,6 +63,22 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.exception_handler(Exception)
+async def falha_inesperada(request: Request, exc: Exception):
+    """Qualquer exceção não tratada vira JSON com um código curto.
+
+    Sem isso o Starlette responde o texto puro "Internal Server Error", que o
+    front não consegue ler (`res.json()` quebra) e acaba mostrando só
+    "Erro na comunicação com o servidor" — sem pista nenhuma do que houve.
+    """
+    codigo = secrets.token_hex(4)
+    logger.exception("erro inesperado [%s] em %s %s", codigo, request.method, request.url.path)
+    return JSONResponse(
+        status_code=500,
+        content={"detail": f"Falha interna no servidor (código {codigo}). Procure esse código no log do backend."},
+    )
 
 
 
@@ -1098,11 +1114,15 @@ async def obter_resumo_financeiro(
             """
             SELECT s.id, s.data_hora, s.modalidade, s.status, s.status_pagamento,
                    s.valor_cobrado, s.desconto_valor, s.desconto_percentual, s.desconto_motivo,
+                   s.tipo_atendimento_id,
+                   ta.nome AS tipo_atendimento_nome, ta.cobranca AS tipo_atendimento_cobranca,
+                   ta.valor AS tipo_atendimento_valor,
                    p.id AS paciente_id, p.nome AS paciente_nome, p.telefone AS paciente_telefone,
                    p.desconto_padrao_percentual AS paciente_desconto_percentual,
                    p.valor_sessao_personalizado AS paciente_valor_personalizado
             FROM sessoes s
             JOIN pacientes p ON p.id = s.paciente_id
+            LEFT JOIN tipos_atendimento ta ON ta.id = s.tipo_atendimento_id
             WHERE s.profissional_id = $1
               AND s.status IN ('concluida', 'confirmada')
               AND s.data_hora <= now()
@@ -1118,8 +1138,14 @@ async def obter_resumo_financeiro(
                 return float(r["valor_cobrado"])
             if r["paciente_valor_personalizado"] is not None:
                 return float(r["paciente_valor_personalizado"])
+            # preço do tipo de atendimento da sessão; só cai no valor único da
+            # clínica quando a sessão não tem tipo (ou o tipo é de valor fechado,
+            # cobrado fora da baixa por sessão).
+            base = valor_padrao
+            if r["tipo_atendimento_cobranca"] == "sessao" and float(r["tipo_atendimento_valor"] or 0) > 0:
+                base = float(r["tipo_atendimento_valor"])
             desc_pct = float(r["paciente_desconto_percentual"] or 0)
-            return round(valor_padrao * (1 - desc_pct / 100.0), 2)
+            return round(base * (1 - desc_pct / 100.0), 2)
 
         total_pendente_estimado = sum(_estimar_valor_sessao(r) for r in sessoes_pendentes_rows)
 
@@ -1128,9 +1154,13 @@ async def obter_resumo_financeiro(
             """
             SELECT s.id, s.data_hora, s.data_pagamento, s.modalidade, s.status, s.status_pagamento,
                    s.forma_pagamento, s.valor_cobrado, s.desconto_valor, s.desconto_percentual, s.desconto_motivo,
+                   s.tipo_atendimento_id,
+                   ta.nome AS tipo_atendimento_nome, ta.cobranca AS tipo_atendimento_cobranca,
+                   ta.valor AS tipo_atendimento_valor,
                    p.id AS paciente_id, p.nome AS paciente_nome, p.telefone AS paciente_telefone
             FROM sessoes s
             JOIN pacientes p ON p.id = s.paciente_id
+            LEFT JOIN tipos_atendimento ta ON ta.id = s.tipo_atendimento_id
             WHERE s.profissional_id = $1
               AND s.status_pagamento = 'pago'
               AND COALESCE(s.forma_pagamento, '') <> 'pacote'
@@ -1158,7 +1188,7 @@ async def obter_resumo_financeiro(
 
     def _serialize_decimal_row(row):
         d = dict(row)
-        for k in ("valor_cobrado", "desconto_valor", "desconto_percentual", "paciente_desconto_percentual", "paciente_valor_personalizado"):
+        for k in ("valor_cobrado", "desconto_valor", "desconto_percentual", "paciente_desconto_percentual", "paciente_valor_personalizado", "tipo_atendimento_valor"):
             if k in d and d[k] is not None:
                 d[k] = float(d[k])
         return d
@@ -1502,6 +1532,8 @@ class AtualizarPagamentoSessaoBody(BaseModel):
     desconto_valor: float | None = 0.0
     desconto_percentual: float | None = 0.0
     desconto_motivo: str | None = None
+    # permite corrigir/definir o tipo de atendimento na hora da baixa
+    tipo_atendimento_id: int | None = None
 
 
 @app.patch("/sessoes/{sessao_id}/pagamento")
@@ -1525,6 +1557,7 @@ async def atualizar_pagamento_sessao(
         )
         if not sessao:
             raise HTTPException(status_code=404, detail="Sessão não encontrada")
+        await _tipo_atendimento_do_profissional(conn, profissional_id, body.tipo_atendimento_id)
 
         row = await conn.fetchrow(
             """
@@ -1535,10 +1568,15 @@ async def atualizar_pagamento_sessao(
                 desconto_valor = COALESCE($4, desconto_valor),
                 desconto_percentual = COALESCE($5, desconto_percentual),
                 desconto_motivo = $6,
-                data_pagamento = CASE WHEN $1 = 'pago' THEN $7 ELSE NULL END
+                -- a data vem pronta do Python. Fazer "CASE WHEN $1 = 'pago'" aqui
+                -- deixava o $1 ambíguo para o Postgres (varchar na coluna, text na
+                -- comparação) e o UPDATE inteiro falhava ao ser preparado.
+                data_pagamento = $7,
+                tipo_atendimento_id = COALESCE($10, tipo_atendimento_id)
             WHERE id = $8 AND profissional_id = $9
             RETURNING id, status_pagamento, forma_pagamento, valor_cobrado,
-                      desconto_valor, desconto_percentual, desconto_motivo, data_pagamento
+                      desconto_valor, desconto_percentual, desconto_motivo, data_pagamento,
+                      tipo_atendimento_id
             """,
             body.status_pagamento,
             body.forma_pagamento,
@@ -1546,10 +1584,13 @@ async def atualizar_pagamento_sessao(
             body.desconto_valor or 0.0,
             body.desconto_percentual or 0.0,
             body.desconto_motivo.strip() if body.desconto_motivo else None,
-            hoje_br,
+            hoje_br if body.status_pagamento == "pago" else None,
             sessao_id,
             profissional_id,
+            body.tipo_atendimento_id,
         )
+    if row is None:
+        raise HTTPException(status_code=409, detail="Não foi possível salvar a baixa: a sessão mudou ou saiu do seu acesso. Recarregue a agenda.")
     res = dict(row)
     for k in ("valor_cobrado", "desconto_valor", "desconto_percentual"):
         if res.get(k) is not None:
@@ -1617,6 +1658,12 @@ async def onboarding(body: OnboardingBody, clerk_user_id: str = Depends(clerk_au
         )
     if profissional_id is None:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="sem-acesso")
+
+    # o profissional novo já começa com os formatos de atendimento mais comuns,
+    # todos com valor zerado para ele preencher em Configurações.
+    db.profissional_atual.set(profissional_id)
+    async with db.pool.acquire() as conn:
+        await _semear_tipos_atendimento(conn, profissional_id, None)
     return {"id": profissional_id}
 
 
@@ -1648,6 +1695,198 @@ async def atualizar_config_bot(
             body.nome_secretaria, body.valor_consulta, profissional_id,
         )
     return dict(row)
+
+
+TIPOS_ATENDIMENTO_PADRAO = [
+    # (nome, cobranca, duracao_minutos, ordem, publico)
+    ("Primeira Consulta", "sessao", 60, 1, True),
+    ("Plano de Acompanhamento", "sessao", 50, 2, True),
+    ("Consulta Unitária", "sessao", 50, 3, True),
+    ("Avaliação Neuropsicológica", "fechado", 90, 4, False),
+]
+
+CAMPOS_TIPO = (
+    "id, nome, cobranca, valor, sessoes_previstas, duracao_minutos, cor, descricao, "
+    "publico, ativo, ordem, criado_em"
+)
+
+
+def _tipo_para_json(row) -> dict:
+    d = dict(row)
+    d["valor"] = float(d["valor"]) if d.get("valor") is not None else 0.0
+    return d
+
+
+async def _semear_tipos_atendimento(conn, profissional_id: int, valor_consulta: float | None) -> None:
+    """Cria os quatro formatos de atendimento para um profissional novo."""
+    for nome, cobranca, duracao, ordem, publico in TIPOS_ATENDIMENTO_PADRAO:
+        await conn.execute(
+            """
+            INSERT INTO tipos_atendimento
+                (profissional_id, nome, cobranca, valor, duracao_minutos, ordem, publico)
+            VALUES ($1, $2, $3, $4, $5, $6, $7)
+            ON CONFLICT (profissional_id, nome) DO NOTHING
+            """,
+            profissional_id, nome, cobranca,
+            float(valor_consulta or 0) if cobranca == "sessao" else 0.0,
+            duracao, ordem, publico,
+        )
+
+
+async def _tipo_atendimento_do_profissional(conn, profissional_id: int, tipo_id: int | None):
+    """Devolve o tipo (ou None) garantindo que ele é do profissional da requisição."""
+    if tipo_id is None:
+        return None
+    row = await conn.fetchrow(
+        f"SELECT {CAMPOS_TIPO} FROM tipos_atendimento WHERE id = $1 AND profissional_id = $2",
+        tipo_id, profissional_id,
+    )
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tipo de atendimento não encontrado")
+    return row
+
+
+class TipoAtendimentoBody(BaseModel):
+    nome: str
+    cobranca: str = "sessao"
+    valor: float = 0.0
+    sessoes_previstas: int | None = None
+    duracao_minutos: int = 50
+    cor: str | None = None
+    descricao: str | None = None
+    publico: bool = True
+    ativo: bool = True
+    ordem: int = 0
+
+
+class TipoAtendimentoUpdateBody(BaseModel):
+    nome: str | None = None
+    cobranca: str | None = None
+    valor: float | None = None
+    sessoes_previstas: int | None = None
+    duracao_minutos: int | None = None
+    cor: str | None = None
+    descricao: str | None = None
+    publico: bool | None = None
+    ativo: bool | None = None
+    ordem: int | None = None
+
+
+def _validar_tipo(cobranca: str | None, valor: float | None, duracao: int | None, sessoes: int | None) -> None:
+    if cobranca is not None and cobranca not in ("sessao", "fechado"):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="cobrança deve ser 'sessao' ou 'fechado'")
+    if valor is not None and valor < 0:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Valor não pode ser negativo")
+    if duracao is not None and not (10 <= duracao <= 480):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Duração deve ficar entre 10 e 480 minutos")
+    if sessoes is not None and sessoes <= 0:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Quantidade de sessões deve ser maior que zero")
+
+
+@app.get("/tipos-atendimento")
+async def listar_tipos_atendimento(
+    incluir_inativos: bool = False,
+    profissional_id: int = Depends(auth.get_current_profissional_id),
+):
+    async with db.pool.acquire() as conn:
+        rows = await conn.fetch(
+            f"""
+            SELECT {CAMPOS_TIPO} FROM tipos_atendimento
+            WHERE profissional_id = $1 AND ($2 OR ativo)
+            ORDER BY ordem, nome
+            """,
+            profissional_id, incluir_inativos,
+        )
+    return [_tipo_para_json(r) for r in rows]
+
+
+@app.post("/tipos-atendimento", status_code=status.HTTP_201_CREATED)
+async def criar_tipo_atendimento(
+    body: TipoAtendimentoBody, profissional_id: int = Depends(auth.get_current_profissional_id)
+):
+    nome = (body.nome or "").strip()
+    if not nome:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Dê um nome ao tipo de atendimento")
+    _validar_tipo(body.cobranca, body.valor, body.duracao_minutos, body.sessoes_previstas)
+    async with db.pool.acquire() as conn:
+        try:
+            row = await conn.fetchrow(
+                f"""
+                INSERT INTO tipos_atendimento
+                    (profissional_id, nome, cobranca, valor, sessoes_previstas, duracao_minutos,
+                     cor, descricao, publico, ativo, ordem)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+                RETURNING {CAMPOS_TIPO}
+                """,
+                profissional_id, nome, body.cobranca, body.valor, body.sessoes_previstas,
+                body.duracao_minutos, body.cor, body.descricao, body.publico, body.ativo, body.ordem,
+            )
+        except asyncpg.exceptions.UniqueViolationError:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Já existe um tipo com esse nome")
+    return _tipo_para_json(row)
+
+
+@app.patch("/tipos-atendimento/{tipo_id}")
+async def editar_tipo_atendimento(
+    tipo_id: int,
+    body: TipoAtendimentoUpdateBody,
+    profissional_id: int = Depends(auth.get_current_profissional_id),
+):
+    _validar_tipo(body.cobranca, body.valor, body.duracao_minutos, body.sessoes_previstas)
+    nome = body.nome.strip() if body.nome is not None else None
+    if nome is not None and not nome:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Dê um nome ao tipo de atendimento")
+    limpar_sessoes = "sessoes_previstas" in body.model_fields_set and body.sessoes_previstas is None
+    async with db.pool.acquire() as conn:
+        try:
+            row = await conn.fetchrow(
+                f"""
+                UPDATE tipos_atendimento SET
+                    nome = COALESCE($1, nome),
+                    cobranca = COALESCE($2, cobranca),
+                    valor = COALESCE($3, valor),
+                    sessoes_previstas = CASE WHEN $4 THEN NULL ELSE COALESCE($5, sessoes_previstas) END,
+                    duracao_minutos = COALESCE($6, duracao_minutos),
+                    cor = COALESCE($7, cor),
+                    descricao = COALESCE($8, descricao),
+                    publico = COALESCE($9, publico),
+                    ativo = COALESCE($10, ativo),
+                    ordem = COALESCE($11, ordem),
+                    atualizado_em = now()
+                WHERE id = $12 AND profissional_id = $13
+                RETURNING {CAMPOS_TIPO}
+                """,
+                nome, body.cobranca, body.valor, limpar_sessoes, body.sessoes_previstas,
+                body.duracao_minutos, body.cor, body.descricao, body.publico, body.ativo,
+                body.ordem, tipo_id, profissional_id,
+            )
+        except asyncpg.exceptions.UniqueViolationError:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Já existe um tipo com esse nome")
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tipo de atendimento não encontrado")
+    return _tipo_para_json(row)
+
+
+@app.delete("/tipos-atendimento/{tipo_id}")
+async def remover_tipo_atendimento(
+    tipo_id: int, profissional_id: int = Depends(auth.get_current_profissional_id)
+):
+    """Apaga de verdade só se nunca foi usado; caso contrário apenas desativa,
+    para não perder o histórico das sessões já lançadas."""
+    async with db.pool.acquire() as conn:
+        await _tipo_atendimento_do_profissional(conn, profissional_id, tipo_id)
+        em_uso = await conn.fetchval(
+            "SELECT EXISTS (SELECT 1 FROM sessoes WHERE tipo_atendimento_id = $1) "
+            "OR EXISTS (SELECT 1 FROM pacientes WHERE tipo_atendimento_padrao_id = $1)",
+            tipo_id,
+        )
+        if em_uso:
+            await conn.execute(
+                "UPDATE tipos_atendimento SET ativo = FALSE, atualizado_em = now() WHERE id = $1", tipo_id
+            )
+            return {"ok": True, "desativado": True}
+        await conn.execute("DELETE FROM tipos_atendimento WHERE id = $1", tipo_id)
+    return {"ok": True, "desativado": False}
 
 
 class LocalBody(BaseModel):
@@ -1839,6 +2078,7 @@ class PacienteUpdateBody(BaseModel):
     anotacoes: str | None = None
     desconto_padrao_percentual: float | None = None
     valor_sessao_personalizado: float | None = None
+    tipo_atendimento_padrao_id: int | None = None
 
 
 @app.post("/pacientes", status_code=status.HTTP_201_CREATED)
@@ -1983,6 +2223,8 @@ async def editar_paciente(
 
     atualizar_valor_personalizado = "valor_sessao_personalizado" in body.model_fields_set
     atualizar_cpf = "cpf" in body.model_fields_set
+    # mandar null limpa o tipo padrão; não mandar o campo mantém o que está lá
+    atualizar_tipo_padrao = "tipo_atendimento_padrao_id" in body.model_fields_set
 
     async with db.pool.acquire() as conn:
         atual = await conn.fetchval(
@@ -1990,6 +2232,8 @@ async def editar_paciente(
         )
         if atual is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Paciente não encontrado")
+
+        await _tipo_atendimento_do_profissional(conn, profissional_id, body.tipo_atendimento_padrao_id)
 
         if body.telefone is not None:
             duplicado = await conn.fetchval(
@@ -2020,11 +2264,12 @@ async def editar_paciente(
                 anotacoes = COALESCE($12, anotacoes),
                 desconto_padrao_percentual = COALESCE($13, desconto_padrao_percentual),
                 valor_sessao_personalizado = CASE WHEN $14 THEN $15 ELSE valor_sessao_personalizado END,
-                cpf = CASE WHEN $16 THEN $17 ELSE cpf END
+                cpf = CASE WHEN $16 THEN $17 ELSE cpf END,
+                tipo_atendimento_padrao_id = CASE WHEN $18 THEN $19 ELSE tipo_atendimento_padrao_id END
             WHERE id = $7 AND profissional_id = $8
             RETURNING id, nome, telefone, email, cpf, data_nascimento, tipo_atendimento, tipo_procedimento, status, criado_em,
                       consentimento_lgpd, consentimento_lgpd_data, tags, anotacoes,
-                      desconto_padrao_percentual, valor_sessao_personalizado
+                      desconto_padrao_percentual, valor_sessao_personalizado, tipo_atendimento_padrao_id
             """,
             body.nome, body.telefone, body.email, body.tipo_atendimento, body.tipo_procedimento, body.status,
             paciente_id, profissional_id, body.consentimento_lgpd, body.data_nascimento,
@@ -2032,6 +2277,7 @@ async def editar_paciente(
             body.desconto_padrao_percentual,
             atualizar_valor_personalizado, body.valor_sessao_personalizado,
             atualizar_cpf, body.cpf,
+            atualizar_tipo_padrao, body.tipo_atendimento_padrao_id,
         )
     d = dict(row)
     d["desconto_padrao_percentual"] = float(d["desconto_padrao_percentual"] or 0)
@@ -2061,7 +2307,7 @@ async def obter_paciente(paciente_id: int, profissional_id: int = Depends(auth.g
             """
             SELECT p.id, p.nome, p.telefone, p.email, p.cpf, p.data_nascimento, p.tipo_atendimento, p.tipo_procedimento,
                    p.status, p.criado_em, p.consentimento_lgpd, p.consentimento_lgpd_data, p.tags, p.anotacoes, p.token_diario,
-                   p.desconto_padrao_percentual, p.valor_sessao_personalizado,
+                   p.desconto_padrao_percentual, p.valor_sessao_personalizado, p.tipo_atendimento_padrao_id,
                    prox.data_hora AS proxima_sessao
             FROM pacientes p
             LEFT JOIN LATERAL (
@@ -2096,9 +2342,12 @@ async def listar_sessoes_paciente(paciente_id: int, profissional_id: int = Depen
             SELECT s.id, s.data_hora, s.duracao_minutos, s.modalidade, s.status, s.observacoes,
                    s.status_pagamento, s.valor_cobrado, s.forma_pagamento, s.data_pagamento,
                    s.desconto_valor, s.desconto_percentual, s.desconto_motivo,
-                   l.nome AS local_nome
+                   l.nome AS local_nome,
+                   s.tipo_atendimento_id, ta.nome AS tipo_atendimento_nome,
+                   ta.cobranca AS tipo_atendimento_cobranca, ta.valor AS tipo_atendimento_valor
             FROM sessoes s
             JOIN locais l ON l.id = s.local_id
+            LEFT JOIN tipos_atendimento ta ON ta.id = s.tipo_atendimento_id
             WHERE s.paciente_id = $1 AND s.profissional_id = $2
             ORDER BY s.data_hora DESC
             """,
@@ -2107,7 +2356,7 @@ async def listar_sessoes_paciente(paciente_id: int, profissional_id: int = Depen
     resultado = []
     for row in rows:
         d = dict(row)
-        for k in ("valor_cobrado", "desconto_valor", "desconto_percentual"):
+        for k in ("valor_cobrado", "desconto_valor", "desconto_percentual", "tipo_atendimento_valor"):
             if d.get(k) is not None:
                 d[k] = float(d[k])
         resultado.append(d)
@@ -2173,10 +2422,12 @@ async def listar_sessoes_hoje(profissional_id: int = Depends(auth.get_current_pr
         rows = await conn.fetch(
             """
             SELECT s.id, s.data_hora, s.duracao_minutos, s.modalidade, s.status,
-                   p.nome AS paciente_nome, l.nome AS local_nome
+                   p.nome AS paciente_nome, l.nome AS local_nome,
+                   s.tipo_atendimento_id, ta.nome AS tipo_atendimento_nome
             FROM sessoes s
             JOIN pacientes p ON p.id = s.paciente_id
             JOIN locais l ON l.id = s.local_id
+            LEFT JOIN tipos_atendimento ta ON ta.id = s.tipo_atendimento_id
             WHERE s.profissional_id = $1
               AND s.data_hora::date = CURRENT_DATE
               AND s.status NOT IN ('cancelada', 'reservado')
@@ -2199,11 +2450,13 @@ async def listar_sessoes_periodo(
             """
             SELECT s.id, s.data_hora, s.duracao_minutos, s.modalidade, s.status, s.observacoes,
                    s.paciente_id, p.nome AS paciente_nome, l.id AS local_id, l.nome AS local_nome,
-                   pg.id AS plaud_gravacao_id
+                   pg.id AS plaud_gravacao_id,
+                   s.tipo_atendimento_id, ta.nome AS tipo_atendimento_nome, ta.cor AS tipo_atendimento_cor
             FROM sessoes s
             JOIN pacientes p ON p.id = s.paciente_id
             JOIN locais l ON l.id = s.local_id
             LEFT JOIN plaud_gravacoes pg ON pg.sessao_id = s.id
+            LEFT JOIN tipos_atendimento ta ON ta.id = s.tipo_atendimento_id
             WHERE s.profissional_id = $1
               AND s.data_hora::date BETWEEN $2::date AND $3::date
               AND s.status NOT IN ('cancelada', 'reservado')
@@ -2610,6 +2863,7 @@ class SessaoBody(BaseModel):
     duracao_minutos: int = 60
     modalidade: str = "presencial"
     observacoes: str | None = None
+    tipo_atendimento_id: int | None = None
     recorrencia: str = "unica"  # unica | semanal | quinzenal | mensal
     recorrencia_quantidade: int = 1
 
@@ -2619,6 +2873,7 @@ class SessaoUpdateBody(BaseModel):
     local_id: int | None = None
     data_hora: datetime | None = None
     duracao_minutos: int | None = None
+    tipo_atendimento_id: int | None = None
     modalidade: str | None = None
     observacoes: str | None = None
     status: str | None = None
@@ -2689,17 +2944,24 @@ async def criar_sessao(body: SessaoBody, profissional_id: int = Depends(auth.get
 
     async with db.pool.acquire() as conn:
         await _validar_paciente_e_local(conn, profissional_id, body.paciente_id, body.local_id)
+        tipo = await _tipo_atendimento_do_profissional(conn, profissional_id, body.tipo_atendimento_id)
+        # a duração padrão do tipo (ex: avaliação de 90 min) só vale se quem chamou
+        # não escolheu uma duração própria na tela.
+        duracao = body.duracao_minutos
+        if tipo is not None and "duracao_minutos" not in body.model_fields_set:
+            duracao = tipo["duracao_minutos"]
         for idx, dt_alvo in enumerate(datas_alvo):
             link_teleconsulta = _gerar_link_teleconsulta() if body.modalidade == "teleconsulta" else None
             try:
                 r = await conn.fetchrow(
                     """
-                    INSERT INTO sessoes (profissional_id, paciente_id, local_id, data_hora, duracao_minutos, modalidade, observacoes, link_teleconsulta)
-                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-                    RETURNING id, data_hora, data_hora_fim, duracao_minutos, modalidade, status, observacoes, link_teleconsulta
+                    INSERT INTO sessoes (profissional_id, paciente_id, local_id, data_hora, duracao_minutos, modalidade, observacoes, link_teleconsulta, tipo_atendimento_id)
+                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+                    RETURNING id, data_hora, data_hora_fim, duracao_minutos, modalidade, status, observacoes, link_teleconsulta, tipo_atendimento_id
                     """,
                     profissional_id, body.paciente_id, body.local_id, dt_alvo,
-                    body.duracao_minutos, body.modalidade, body.observacoes, link_teleconsulta,
+                    duracao, body.modalidade, body.observacoes, link_teleconsulta,
+                    body.tipo_atendimento_id,
                 )
                 criadas.append(r)
             except asyncpg.exceptions.ExclusionViolationError:
@@ -2888,6 +3150,7 @@ async def editar_sessao(
                 body.paciente_id or atual["paciente_id"],
                 body.local_id or atual["local_id"],
             )
+        await _tipo_atendimento_do_profissional(conn, profissional_id, body.tipo_atendimento_id)
 
         nova_modalidade = body.modalidade or atual["modalidade"]
         novo_link_teleconsulta = None
@@ -2905,13 +3168,14 @@ async def editar_sessao(
                     modalidade = COALESCE($5, modalidade),
                     observacoes = COALESCE($6, observacoes),
                     status = COALESCE($7, status),
-                    link_teleconsulta = COALESCE($10, link_teleconsulta)
+                    link_teleconsulta = COALESCE($10, link_teleconsulta),
+                    tipo_atendimento_id = COALESCE($11, tipo_atendimento_id)
                 WHERE id = $8 AND profissional_id = $9
-                RETURNING id, data_hora, data_hora_fim, duracao_minutos, modalidade, status, observacoes, link_teleconsulta
+                RETURNING id, data_hora, data_hora_fim, duracao_minutos, modalidade, status, observacoes, link_teleconsulta, tipo_atendimento_id
                 """,
                 body.paciente_id, body.local_id, body.data_hora, body.duracao_minutos,
                 body.modalidade, body.observacoes, body.status, sessao_id, profissional_id,
-                novo_link_teleconsulta,
+                novo_link_teleconsulta, body.tipo_atendimento_id,
             )
         except asyncpg.exceptions.ExclusionViolationError:
             raise HTTPException(

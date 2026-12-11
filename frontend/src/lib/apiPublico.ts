@@ -1,8 +1,20 @@
 const API_URL = "/api"; // passa pelo rewrite do Next.js
 
+export type TipoAtendimentoPublico = {
+  id: number;
+  nome: string;
+  descricao: string | null;
+  duracao_minutos: number;
+  cobranca: "sessao" | "fechado";
+  valor: number;
+  sessoes_previstas: number | null;
+};
+
 export type ProfissionalPublico = {
   nome: string;
   locais: { id: number; nome: string }[];
+  /** opcional: instalações antigas da API ainda não devolvem essa lista */
+  tipos_atendimento?: TipoAtendimentoPublico[];
 };
 
 export type SessaoPublica = {
@@ -35,9 +47,13 @@ async function fetchPublico<T>(path: string, token: string, init?: RequestInit):
 }
 
 export function getHorariosPublico(
-  slug: string, localId: number, data: string, token: string
+  slug: string, localId: number, data: string, token: string, duracaoMinutos?: number
 ): Promise<{ horarios: string[] }> {
-  return fetchPublico(`/publico/horarios?slug=${slug}&local_id=${localId}&data=${data}`, token);
+  const duracao = duracaoMinutos ? `&duracao_minutos=${duracaoMinutos}` : "";
+  return fetchPublico(
+    `/publico/horarios?slug=${slug}&local_id=${localId}&data=${data}${duracao}`,
+    token,
+  );
 }
 
 export function agendarPublico(
@@ -54,6 +70,7 @@ export function agendarPublico(
     data_nascimento?: string;
     consentimento_lgpd?: boolean;
     procedimento_estimulacao?: boolean;
+    tipo_atendimento_id?: number | null;
   }
 ) {
   return fetchPublico<{ sessao_id: number; data_hora: string }>("/publico/agendar", token, {

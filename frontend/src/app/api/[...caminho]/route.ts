@@ -4,6 +4,12 @@ import type { NextRequest } from "next/server";
 const API_URL = process.env.API_URL ?? "http://localhost:8000";
 const SEM_CORPO = new Set(["GET", "HEAD"]);
 
+// O backend fala com um Postgres que dorme por inatividade (scale to zero):
+// a primeira chamada depois de um tempo parado pode levar vários segundos.
+// Com o limite padrão da função, o proxy estoura antes e devolve um erro de
+// gateway em HTML, que o front não consegue ler.
+export const maxDuration = 60;
+
 async function repassar(req: NextRequest, { params }: { params: Promise<{ caminho: string[] }> }) {
   const { caminho } = await params;
   const destino = `${API_URL}/${caminho.join("/")}${req.nextUrl.search}`;

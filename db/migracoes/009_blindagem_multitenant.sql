@@ -2,6 +2,54 @@
 -- Garante isolamento total (RLS) em TODAS as tabelas de tenant,
 -- incluindo diario_emocional, contratos_terapeuticos, laudos_arquivos e whatsapp_midias_pendentes.
 
+-- 0) Objetos do Diário Emocional e dos Contratos Terapêuticos.
+--    Eles foram criados à mão no banco em produção e nunca entraram em nenhuma
+--    migração, então um banco NOVO não subia (esta migração quebrava em
+--    "relation diario_emocional does not exist"). Tudo aqui é IF NOT EXISTS /
+--    OR REPLACE: em bancos que já rodaram esta migração nada muda — ela não
+--    roda de novo, está registrada em _migracoes.
+CREATE TABLE IF NOT EXISTS diario_emocional (
+    id SERIAL PRIMARY KEY,
+    paciente_id INTEGER NOT NULL REFERENCES pacientes(id) ON DELETE CASCADE,
+    data DATE NOT NULL DEFAULT CURRENT_DATE,
+    humor SMALLINT,
+    ansiedade SMALLINT,
+    sono SMALLINT,
+    notas TEXT,
+    criado_em TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS contratos_terapeuticos (
+    id SERIAL PRIMARY KEY,
+    profissional_id INTEGER NOT NULL REFERENCES profissionais(id) ON DELETE CASCADE,
+    paciente_id INTEGER NOT NULL REFERENCES pacientes(id) ON DELETE CASCADE,
+    titulo VARCHAR(160) NOT NULL,
+    conteudo_texto TEXT NOT NULL,
+    valor_sessao NUMERIC(10, 2),
+    frequencia VARCHAR(40),
+    token_assinatura VARCHAR(64) NOT NULL UNIQUE,
+    assinado BOOLEAN NOT NULL DEFAULT FALSE,
+    assinado_em TIMESTAMPTZ,
+    assinatura_base64 TEXT,
+    ip_assinatura VARCHAR(60),
+    user_agent_assinatura TEXT,
+    criado_em TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+ALTER TABLE pacientes ADD COLUMN IF NOT EXISTS token_diario VARCHAR(64) UNIQUE;
+
+-- Resolvem o tenant a partir de um link público (o paciente não tem login).
+CREATE OR REPLACE FUNCTION fn_profissional_id_por_token_diario(p_token text) RETURNS integer
+LANGUAGE sql SECURITY DEFINER SET search_path = public, pg_temp
+AS $f$ SELECT profissional_id FROM pacientes WHERE token_diario = p_token $f$;
+
+CREATE OR REPLACE FUNCTION fn_profissional_id_por_token_contrato(p_token text) RETURNS integer
+LANGUAGE sql SECURITY DEFINER SET search_path = public, pg_temp
+AS $f$ SELECT profissional_id FROM contratos_terapeuticos WHERE token_assinatura = p_token $f$;
+
+REVOKE ALL ON FUNCTION fn_profissional_id_por_token_diario(text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION fn_profissional_id_por_token_contrato(text) FROM PUBLIC;
+
 -- 1) Adiciona profissional_id em diario_emocional e preenche a partir de pacientes
 ALTER TABLE diario_emocional
     ADD COLUMN IF NOT EXISTS profissional_id INTEGER REFERENCES profissionais(id) ON DELETE CASCADE;

@@ -4,10 +4,22 @@ import { useEffect, useState } from "react";
 import { CheckCircle2, DollarSign, Percent, Tag, X } from "lucide-react";
 import { formatDataBrasilia, formatHoraBrasilia } from "@/lib/format";
 
+export type TipoAtendimentoResumo = {
+  id: number;
+  nome: string;
+  cobranca: "sessao" | "fechado";
+  valor: number;
+  ativo: boolean;
+};
+
 export type SessaoParaBaixa = {
   id: number;
   data_hora: string;
   paciente_nome: string;
+  tipo_atendimento_id?: number | null;
+  tipo_atendimento_nome?: string | null;
+  tipo_atendimento_cobranca?: string | null;
+  tipo_atendimento_valor?: number | null;
   valor_cobrado?: number | null;
   desconto_percentual?: number | null;
   desconto_valor?: number | null;
@@ -24,6 +36,7 @@ export type ResultadoBaixa = {
   descontoMotivo: string | null;
   formaPagamento: string;
   dataPagamento: string;
+  tipoAtendimentoId: number | null;
 };
 
 const ATALHOS_DESCONTO = [0, 5, 10, 15, 20, 25, 50];
@@ -47,14 +60,40 @@ export function ModalBaixaPagamento({
   const [salvando, setSalvando] = useState(false);
   const [sucesso, setSucesso] = useState<string | null>(null);
   const [erro, setErro] = useState<string | null>(null);
+  const [tipos, setTipos] = useState<TipoAtendimentoResumo[]>([]);
+  const [tipoId, setTipoId] = useState<number | null>(null);
+
+  // a lista de tipos é pequena e muda pouco: busca uma vez, na primeira abertura.
+  useEffect(() => {
+    if (!sessao || tipos.length > 0) return;
+    let cancelado = false;
+    fetch("/api/tipos-atendimento", { credentials: "include" })
+      .then((r) => (r.ok ? r.json() : []))
+      .then((lista) => {
+        if (!cancelado && Array.isArray(lista)) setTipos(lista);
+      })
+      .catch(() => {});
+    return () => {
+      cancelado = true;
+    };
+  }, [sessao, tipos.length]);
 
   useEffect(() => {
     if (!sessao) return;
     setFormaPagamento("Pix");
     setSucesso(null);
     setErro(null);
+    setTipoId(sessao.tipo_atendimento_id ?? null);
 
-    const padrao = valorConsultaPadrao > 0 ? valorConsultaPadrao : 200;
+    // preço de tabela da sessão: o do tipo de atendimento dela, quando existe;
+    // senão o valor único da clínica.
+    const valorDoTipo = Number(sessao.tipo_atendimento_valor ?? 0);
+    const padrao =
+      sessao.tipo_atendimento_cobranca === "sessao" && valorDoTipo > 0
+        ? valorDoTipo
+        : valorConsultaPadrao > 0
+          ? valorConsultaPadrao
+          : 200;
 
     if (sessao.valor_cobrado != null && sessao.valor_cobrado > 0) {
       const descVal = Number(sessao.desconto_valor ?? 0);
@@ -99,6 +138,18 @@ export function ModalBaixaPagamento({
 
   if (!sessao) return null;
 
+  const tipoEscolhido = tipos.find((t) => t.id === tipoId) ?? null;
+
+  function trocarTipo(novoId: number | null) {
+    setTipoId(novoId);
+    const t = tipos.find((x) => x.id === novoId);
+    // só mexe no valor quando o tipo cobra por sessão e tem preço cadastrado;
+    // tipo de valor fechado é cobrado à parte, então o campo fica como está.
+    if (t && t.cobranca === "sessao" && t.valor > 0) {
+      setValorBase(t.valor.toFixed(2));
+    }
+  }
+
   const baseNum = Math.max(0, parseFloat(valorBase.replace(",", ".")) || 0);
   const descNum = Math.max(0, parseFloat(descontoInput.replace(",", ".")) || 0);
 
@@ -130,15 +181,27 @@ export function ModalBaixaPagamento({
           desconto_valor: descontoReais,
           desconto_percentual: descontoPct,
           desconto_motivo: descontoReais > 0 ? (motivoDesconto.trim() || null) : null,
+          tipo_atendimento_id: tipoId,
         }),
       });
 
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        throw new Error(data.detail || "Erro na comunicação com o servidor");
+      const bruto = await res.text().catch(() => "");
+      let data: any = {};
+      try {
+        data = bruto ? JSON.parse(bruto) : {};
+      } catch {
+        data = {};
       }
 
-      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const detalhe = typeof data?.detail === "string" ? data.detail : "";
+        throw new Error(
+          detalhe ||
+            (res.status >= 500
+              ? `O servidor falhou ao salvar (erro ${res.status}). A baixa pode não ter sido registrada — recarregue a lista antes de tentar de novo.`
+              : `Não foi possível salvar (erro ${res.status}).`),
+        );
+      }
       const hojeISO =
         data?.sessao?.data_pagamento ||
         new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(new Date());
@@ -151,6 +214,7 @@ export function ModalBaixaPagamento({
         descontoMotivo: descontoReais > 0 ? (motivoDesconto.trim() || null) : null,
         formaPagamento,
         dataPagamento: hojeISO,
+        tipoAtendimentoId: tipoId,
       });
 
       setSucesso(`Baixa confirmada! R$ ${valorFinal.toLocaleString("pt-BR", { minimumFractionDigits: 2 })} adicionado ao fluxo de caixa.`);
@@ -159,7 +223,12 @@ export function ModalBaixaPagamento({
         onFechar();
       }, 1100);
     } catch (err: any) {
-      setErro(err?.message || "Erro ao confirmar pagamento.");
+      const semRede = err instanceof TypeError;
+      setErro(
+        semRede
+          ? "Sem conexão com o servidor. Confira a internet e tente de novo."
+          : err?.message || "Erro ao confirmar pagamento.",
+      );
     } finally {
       setSalvando(false);
     }
@@ -196,6 +265,38 @@ export function ModalBaixaPagamento({
               <div className="mt-0.5 text-muted">
                 Sessão em {formatDataBrasilia(sessao.data_hora)} às {formatHoraBrasilia(sessao.data_hora)}
               </div>
+            </div>
+
+            {/* Tipo de atendimento: define o valor de tabela da sessão */}
+            <div>
+              <label className="mb-1 block text-[12px] font-bold text-fg">
+                Tipo de atendimento
+              </label>
+              <select
+                value={tipoId ?? ""}
+                onChange={(e) => trocarTipo(e.target.value ? Number(e.target.value) : null)}
+                className="min-h-11 w-full rounded-xl border border-border bg-sidebar px-3 py-2 text-[13.5px] text-fg focus:border-accent focus:outline-none"
+              >
+                <option value="">Sem tipo definido</option>
+                {tipos
+                  .filter((t) => t.ativo || t.id === sessao.tipo_atendimento_id)
+                  .map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.nome}
+                      {t.cobranca === "sessao" && t.valor > 0
+                        ? ` — R$ ${t.valor.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}`
+                        : t.cobranca === "fechado"
+                          ? " — valor fechado"
+                          : ""}
+                    </option>
+                  ))}
+              </select>
+              {tipoEscolhido?.cobranca === "fechado" && (
+                <p className="mt-1 text-[11.5px] text-amber-500">
+                  Esse tipo é cobrado pelo processo inteiro. O valor abaixo é só a parcela que entra
+                  no caixa nesta sessão.
+                </p>
+              )}
             </div>
 
             {/* Valor base */}

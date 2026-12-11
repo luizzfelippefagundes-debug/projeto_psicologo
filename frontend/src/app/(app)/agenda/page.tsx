@@ -4,7 +4,15 @@ import { ThemeToggle } from "@/components/ThemeToggle";
 import { NovoLocalForm } from "@/components/NovoLocalForm";
 import { AgendaList } from "@/components/AgendaList";
 import { AgendaDatePicker } from "@/components/AgendaDatePicker";
-import { getBloqueios, getLocais, getMe, getPacientes, getRegrasHorario, getSessoesPeriodo } from "@/lib/api";
+import {
+  getBloqueios,
+  getLocais,
+  getMe,
+  getPacientes,
+  getRegrasHorario,
+  getSessoesPeriodo,
+  getTiposAtendimento,
+} from "@/lib/api";
 import { addDaysISO, getTodayISO } from "@/lib/format";
 
 export default async function AgendaPage({
@@ -39,11 +47,12 @@ export default async function AgendaPage({
   const diaAnterior = addDaysISO(diaISO, -1);
   const diaSeguinte = addDaysISO(diaISO, 1);
   const ehHoje = diaISO === hojeISO;
-  const [sessoes, bloqueios, pacientes, regras] = await Promise.all([
+  const [sessoes, bloqueios, pacientes, regras, tiposAtendimento] = await Promise.all([
     getSessoesPeriodo(diaISO, diaISO),
     getBloqueios(diaISO, diaISO),
     getPacientes(),
     getRegrasHorario(),
+    getTiposAtendimento(),
   ]);
 
   return (
@@ -93,6 +102,7 @@ export default async function AgendaPage({
         locais={locais}
         pacientes={pacientes}
         regras={regras}
+        tiposAtendimento={tiposAtendimento}
         tema={(await getMe()).tema}
       />
     </div>

@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Cake,
   CalendarClock,
@@ -184,7 +184,29 @@ export function PacienteDetalhe({
 
   const valorConsultaPadrao = profissional?.valor_consulta ?? 200;
 
+  // tipos de atendimento do profissional, para definir o padrão deste paciente
+  const [tiposAtendimento, setTiposAtendimento] = useState<
+    { id: number; nome: string; cobranca: string; valor: number; ativo: boolean }[]
+  >([]);
+  const [tipoPadraoInput, setTipoPadraoInput] = useState<string>("");
+
+  useEffect(() => {
+    let cancelado = false;
+    fetch(`${API_URL}/tipos-atendimento`, { credentials: "include" })
+      .then((r) => (r.ok ? r.json() : []))
+      .then((lista) => {
+        if (!cancelado && Array.isArray(lista)) setTiposAtendimento(lista);
+      })
+      .catch(() => {});
+    return () => {
+      cancelado = true;
+    };
+  }, []);
+
   function abrirModalDesconto() {
+    setTipoPadraoInput(
+      pacienteAtual.tipo_atendimento_padrao_id ? String(pacienteAtual.tipo_atendimento_padrao_id) : ""
+    );
     setModoDescontoPaciente(pacienteAtual.valor_sessao_personalizado != null ? "valor" : "percentual");
     setDescontoPctInput(String(pacienteAtual.desconto_padrao_percentual ?? 0));
     setValorPersonalizadoInput(
@@ -199,15 +221,18 @@ export function PacienteDetalhe({
     e.preventDefault();
     setSalvandoDesconto(true);
     try {
+      const tipoPadrao = tipoPadraoInput ? Number(tipoPadraoInput) : null;
       const payload =
         modoDescontoPaciente === "valor"
           ? {
+              tipo_atendimento_padrao_id: tipoPadrao,
               valor_sessao_personalizado: valorPersonalizadoInput.trim()
                 ? Math.max(0, parseFloat(valorPersonalizadoInput.replace(",", ".")) || 0)
                 : null,
               desconto_padrao_percentual: 0,
             }
           : {
+              tipo_atendimento_padrao_id: tipoPadrao,
               desconto_padrao_percentual: Math.min(
                 100,
                 Math.max(0, parseFloat(descontoPctInput.replace(",", ".")) || 0)
@@ -227,6 +252,7 @@ export function PacienteDetalhe({
         ...prev,
         desconto_padrao_percentual: atualizado.desconto_padrao_percentual ?? payload.desconto_padrao_percentual,
         valor_sessao_personalizado: atualizado.valor_sessao_personalizado ?? payload.valor_sessao_personalizado,
+        tipo_atendimento_padrao_id: atualizado.tipo_atendimento_padrao_id ?? null,
       }));
       setModalDescontoAberto(false);
     } catch {
@@ -247,6 +273,10 @@ export function PacienteDetalhe({
       desconto_motivo: s.desconto_motivo,
       paciente_desconto_percentual: pacienteAtual.desconto_padrao_percentual,
       paciente_valor_personalizado: pacienteAtual.valor_sessao_personalizado,
+      tipo_atendimento_id: s.tipo_atendimento_id ?? pacienteAtual.tipo_atendimento_padrao_id ?? null,
+      tipo_atendimento_nome: s.tipo_atendimento_nome,
+      tipo_atendimento_cobranca: s.tipo_atendimento_cobranca,
+      tipo_atendimento_valor: s.tipo_atendimento_valor,
     });
   }
 
@@ -315,6 +345,32 @@ export function PacienteDetalhe({
             Configure um desconto padrão ou valor diferenciado para <strong>{pacienteAtual.nome}</strong>.
             Ele será preenchido automaticamente ao dar baixa nos atendimentos.
           </p>
+
+          {tiposAtendimento.length > 0 && (
+            <div className="flex flex-col gap-1.5">
+              <label className="text-[12.5px] font-bold text-fg">
+                Tipo de atendimento mais usado por este paciente
+              </label>
+              <select
+                value={tipoPadraoInput}
+                onChange={(e) => setTipoPadraoInput(e.target.value)}
+                className="min-h-11 w-full rounded-xl border border-border bg-sidebar px-3 py-2 text-[13.5px] text-fg outline-none focus:border-accent"
+              >
+                <option value="">Nenhum (escolho em cada sessão)</option>
+                {tiposAtendimento.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.nome}
+                    {t.cobranca === "sessao" && t.valor > 0
+                      ? ` — R$ ${t.valor.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}`
+                      : ""}
+                  </option>
+                ))}
+              </select>
+              <p className="text-[12px] text-muted">
+                Serve de sugestão ao agendar. O paciente pode usar qualquer tipo.
+              </p>
+            </div>
+          )}
 
           <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-border bg-sidebar p-1">
             <button

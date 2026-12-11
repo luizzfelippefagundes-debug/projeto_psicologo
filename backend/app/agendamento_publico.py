@@ -30,7 +30,22 @@ async def obter_profissional_publico(slug: str):
         locais = await conn.fetch(
             "SELECT id, nome FROM locais WHERE profissional_id = $1 ORDER BY nome", profissional["id"]
         )
-    return {"nome": profissional["nome"], "locais": [dict(l) for l in locais]}
+        tipos = await conn.fetch(
+            """
+            SELECT id, nome, descricao, duracao_minutos, cobranca, valor, sessoes_previstas
+            FROM tipos_atendimento
+            WHERE profissional_id = $1 AND ativo AND publico
+            ORDER BY ordem, nome
+            """,
+            profissional["id"],
+        )
+    return {
+        "nome": profissional["nome"],
+        "locais": [dict(l) for l in locais],
+        "tipos_atendimento": [
+            {**dict(t), "valor": float(t["valor"] or 0)} for t in tipos
+        ],
+    }
 
 
 @router.get("/horarios")
@@ -62,6 +77,7 @@ class AgendarBody(BaseModel):
     data_nascimento: date | None = None
     consentimento_lgpd: bool = False
     procedimento_estimulacao: bool = False
+    tipo_atendimento_id: int | None = None
 
 
 @router.post("/agendar", status_code=status.HTTP_201_CREATED)
@@ -77,6 +93,20 @@ async def agendar_publico(body: AgendarBody, clerk_user_id: str = Depends(get_cu
         )
         if local is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Local não encontrado")
+
+        # o tipo tem que ser desse profissional, estar ativo e liberado pro público;
+        # a duração do tipo manda, para o paciente não reservar um bloco menor que o real.
+        tipo = None
+        if body.tipo_atendimento_id is not None:
+            tipo = await conn.fetchrow(
+                "SELECT id, duracao_minutos FROM tipos_atendimento "
+                "WHERE id = $1 AND profissional_id = $2 AND ativo AND publico",
+                body.tipo_atendimento_id, profissional["id"],
+            )
+            if tipo is None:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND, detail="Tipo de atendimento indisponível"
+                )
 
         paciente = await conn.fetchrow(
             "SELECT id, nome, email, telefone, tipo_procedimento, data_nascimento FROM pacientes "
@@ -134,9 +164,10 @@ async def agendar_publico(body: AgendarBody, clerk_user_id: str = Depends(get_cu
                 paciente=paciente,
                 local=local,
                 data_hora=body.data_hora,
-                duracao_minutos=body.duracao_minutos,
+                duracao_minutos=tipo["duracao_minutos"] if tipo is not None else body.duracao_minutos,
                 modalidade=body.modalidade,
                 whatsapp_instance=whatsapp_instance,
+                tipo_atendimento_id=body.tipo_atendimento_id,
             )
         except asyncpg.exceptions.ExclusionViolationError:
             raise HTTPException(

@@ -18,6 +18,7 @@ export type Paciente = {
   token_diario?: string | null;
   desconto_padrao_percentual?: number | null;
   valor_sessao_personalizado?: number | null;
+  tipo_atendimento_padrao_id?: number | null;
 };
 
 export function formatTelefoneExibicao(telefone?: string | null): string {
@@ -119,6 +120,10 @@ export type SessaoHistorico = {
   desconto_valor?: number | null;
   desconto_percentual?: number | null;
   desconto_motivo?: string | null;
+  tipo_atendimento_id?: number | null;
+  tipo_atendimento_nome?: string | null;
+  tipo_atendimento_cobranca?: string | null;
+  tipo_atendimento_valor?: number | null;
 };
 
 export type DashboardStats = {
@@ -155,6 +160,9 @@ export type SessaoPeriodo = {
   local_id: number;
   local_nome: string;
   plaud_gravacao_id: number | null;
+  tipo_atendimento_id?: number | null;
+  tipo_atendimento_nome?: string | null;
+  tipo_atendimento_cor?: string | null;
 };
 
 export type Bloqueio = {

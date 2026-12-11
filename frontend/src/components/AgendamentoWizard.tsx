@@ -84,6 +84,11 @@ export function AgendamentoWizard({
 
   const [passo, setPasso] = useState(1);
   const [localId, setLocalId] = useState(String(profissional.locais[0]?.id ?? ""));
+  const tiposAtendimento = profissional.tipos_atendimento ?? [];
+  const [tipoId, setTipoId] = useState(
+    tiposAtendimento.length === 1 ? String(tiposAtendimento[0].id) : "",
+  );
+  const tipoEscolhido = tiposAtendimento.find((t) => String(t.id) === tipoId) ?? null;
   const [data, setData] = useState(getTodayISO);
   const [horarios, setHorarios] = useState<string[]>([]);
   const [carregandoHorarios, setCarregandoHorarios] = useState(false);
@@ -105,19 +110,21 @@ export function AgendamentoWizard({
   // nessa combinação nova.
   useEffect(() => {
     setHorarioEscolhido(null);
-  }, [localId, data]);
+  }, [localId, data, tipoId]);
 
   useEffect(() => {
     if (passo !== 2 || !localId || !data) return;
     setCarregandoHorarios(true);
     getToken().then((token) => {
       if (!token) return;
-      getHorariosPublico(slug, Number(localId), data, token)
+      // o bloco livre tem que caber a duração do tipo escolhido (uma avaliação
+      // de 90 min não cabe num vão de 50)
+      getHorariosPublico(slug, Number(localId), data, token, tipoEscolhido?.duracao_minutos)
         .then((r) => setHorarios(r.horarios))
         .catch(() => setHorarios([]))
         .finally(() => setCarregandoHorarios(false));
     });
-  }, [passo, slug, localId, data, getToken]);
+  }, [passo, slug, localId, data, getToken, tipoEscolhido?.duracao_minutos]);
 
   async function confirmar() {
     if (!horarioEscolhido) return;
@@ -134,6 +141,7 @@ export function AgendamentoWizard({
         slug,
         local_id: Number(localId),
         data_hora: `${data}T${horarioEscolhido}:00-03:00`,
+        tipo_atendimento_id: tipoId ? Number(tipoId) : null,
         nome: nome || undefined,
         telefone: telefone || undefined,
         data_nascimento: dataNascimento || undefined,
@@ -176,8 +184,40 @@ export function AgendamentoWizard({
                 onChange={setLocalId}
                 options={profissional.locais.map((l) => ({ value: String(l.id), label: l.nome }))}
               />
+              {tiposAtendimento.length > 0 && (
+                <div className="flex flex-col gap-2">
+                  {tiposAtendimento.map((t) => (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => setTipoId(String(t.id))}
+                      className={`rounded-xl border px-4 py-3 text-left transition-colors ${
+                        tipoId === String(t.id)
+                          ? "border-accent bg-accent-soft"
+                          : "border-border bg-card hover:border-accent"
+                      }`}
+                    >
+                      <span className="block text-[14.5px] font-bold">{t.nome}</span>
+                      <span className="mt-0.5 block text-[12.5px] text-muted">
+                        {t.duracao_minutos} min
+                        {t.valor > 0
+                          ? ` · R$ ${t.valor.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}${
+                              t.cobranca === "fechado" ? " (processo completo)" : ""
+                            }`
+                          : ""}
+                      </span>
+                      {t.descricao && (
+                        <span className="mt-1 block text-[12.5px] text-muted">{t.descricao}</span>
+                      )}
+                    </button>
+                  ))}
+                </div>
+              )}
               <div className="flex gap-3">
-                <BotaoAvancar onClick={() => setPasso(2)} disabled={!localId} />
+                <BotaoAvancar
+                  onClick={() => setPasso(2)}
+                  disabled={!localId || (tiposAtendimento.length > 0 && !tipoId)}
+                />
               </div>
             </div>
           )}
@@ -221,6 +261,9 @@ export function AgendamentoWizard({
                   valor={`${formatDiaSemanaCurto(data)}, ${formatDiaMesCurto(data)}`}
                 />
                 <LinhaResumo label="Horário" valor={horarioEscolhido} />
+                {tipoEscolhido && (
+                  <LinhaResumo label="Atendimento" valor={tipoEscolhido.nome} />
+                )}
               </div>
 
               <input

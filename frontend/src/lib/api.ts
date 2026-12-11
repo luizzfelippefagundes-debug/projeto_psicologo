@@ -1,5 +1,5 @@
 import { auth } from "@clerk/nextjs/server";
-import { redirect } from "next/navigation";
+import { redirect, unstable_rethrow } from "next/navigation";
 import type {
   AnamneseDetalhe,
   AnamneseListaItem,
@@ -84,6 +84,38 @@ export function getMe() {
 
 export function getLocais() {
   return apiFetch<Local[]>("/locais");
+}
+
+export type TipoAtendimento = {
+  id: number;
+  nome: string;
+  /** 'sessao' = preço de cada encontro; 'fechado' = preço do processo inteiro */
+  cobranca: "sessao" | "fechado";
+  valor: number;
+  sessoes_previstas: number | null;
+  duracao_minutos: number;
+  cor: string | null;
+  descricao: string | null;
+  publico: boolean;
+  ativo: boolean;
+  ordem: number;
+};
+
+/** Lista os tipos de atendimento. Nunca derruba a página: se a API ainda for
+ *  uma versão sem essa rota (ordem de deploy), devolve lista vazia e as telas
+ *  seguem funcionando como antes, sem seletor de tipo. */
+export async function getTiposAtendimento(incluirInativos = false) {
+  try {
+    return await apiFetch<TipoAtendimento[]>(
+      `/tipos-atendimento${incluirInativos ? "?incluir_inativos=true" : ""}`,
+    );
+  } catch (e) {
+    // sem isso, o redirect de sessão expirada (que o Next faz jogando um erro
+    // interno) seria engolido aqui e a pessoa veria a tela sem login em vez de ir
+    // para /entrar.
+    unstable_rethrow(e);
+    return [] as TipoAtendimento[];
+  }
 }
 
 export function getSessoesPeriodo(inicio: string, fim: string) {
@@ -264,6 +296,10 @@ export type SessaoPendenteFinanceiro = {
   paciente_telefone?: string | null;
   paciente_desconto_percentual?: number | null;
   paciente_valor_personalizado?: number | null;
+  tipo_atendimento_id?: number | null;
+  tipo_atendimento_nome?: string | null;
+  tipo_atendimento_cobranca?: string | null;
+  tipo_atendimento_valor?: number | null;
 };
 
 export type SessaoPagaFinanceiro = {

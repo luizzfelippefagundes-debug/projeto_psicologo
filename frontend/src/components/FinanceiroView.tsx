@@ -35,8 +35,12 @@ function calcularValorEstimado(sessao: SessaoPendenteFinanceiro, valorPadrao: nu
   if (sessao.paciente_valor_personalizado != null && sessao.paciente_valor_personalizado >= 0) {
     return Number(sessao.paciente_valor_personalizado);
   }
+  // preço de tabela: o do tipo de atendimento da sessão quando houver
+  const valorDoTipo = Number(sessao.tipo_atendimento_valor ?? 0);
+  const base =
+    sessao.tipo_atendimento_cobranca === "sessao" && valorDoTipo > 0 ? valorDoTipo : valorPadrao;
   const descPct = Number(sessao.paciente_desconto_percentual ?? 0);
-  return Number((valorPadrao * (1 - descPct / 100)).toFixed(2));
+  return Number((base * (1 - descPct / 100)).toFixed(2));
 }
 
 export function FinanceiroView({ resumoInicial }: Props) {
@@ -741,7 +745,7 @@ export function FinanceiroView({ resumoInicial }: Props) {
             <>
             {/* CELULAR: cartões em vez de tabela de 6 colunas. O botão "Confirmar
                 Pago", que é a ação principal da tela, ficava fora da área visível. */}
-            <ul className="flex flex-col gap-3 md:hidden">
+            <ul className="rolagem-contida flex max-h-[70vh] flex-col gap-3 overflow-y-auto md:hidden">
               {pendentesFiltradas.map((sessao) => {
                 const valorEstimado = calcularValorEstimado(sessao, valorPadrao);
                 const temDescontoPadrao =
@@ -815,9 +819,9 @@ export function FinanceiroView({ resumoInicial }: Props) {
               })}
             </ul>
 
-            <div className="rolagem-contida hidden overflow-x-auto md:block">
+            <div className="rolagem-contida hidden max-h-[70vh] overflow-auto md:block">
               <table className="w-full text-left border-collapse">
-                <thead>
+                <thead className="sticky top-0 z-10 bg-card">
                   <tr className="border-b border-border text-[12px] font-bold uppercase tracking-wider text-muted">
                     <th className="py-3 px-3">Data & Horário</th>
                     <th className="py-3 px-3">Paciente</th>

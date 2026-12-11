@@ -87,6 +87,7 @@ async def criar_sessao_e_notificar(
     duracao_minutos: int,
     modalidade: str,
     whatsapp_instance: str | None,
+    tipo_atendimento_id: int | None = None,
 ) -> asyncpg.Record:
     """Insere a sessão e dispara o envio de anamnese (se o procedimento exigir).
     `paciente` precisa ter pelo menos: id, nome, email, tipo_procedimento, data_nascimento.
@@ -94,11 +95,12 @@ async def criar_sessao_e_notificar(
     horário já estiver ocupado (quem chama decide como tratar)."""
     sessao = await conn.fetchrow(
         """
-        INSERT INTO sessoes (profissional_id, paciente_id, local_id, data_hora, duracao_minutos, modalidade)
-        VALUES ($1, $2, $3, $4, $5, $6)
-        RETURNING id, data_hora, duracao_minutos, modalidade, status
+        INSERT INTO sessoes (profissional_id, paciente_id, local_id, data_hora, duracao_minutos, modalidade, tipo_atendimento_id)
+        VALUES ($1, $2, $3, $4, $5, $6, $7)
+        RETURNING id, data_hora, duracao_minutos, modalidade, status, tipo_atendimento_id
         """,
         profissional_id, paciente["id"], local["id"], data_hora, duracao_minutos, modalidade,
+        tipo_atendimento_id,
     )
 
     await anamnese.enviar_anamnese(

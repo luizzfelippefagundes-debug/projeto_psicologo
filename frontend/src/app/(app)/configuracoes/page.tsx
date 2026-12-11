@@ -8,16 +8,26 @@ import { LinkAgendamentoCopiar } from "@/components/LinkAgendamentoCopiar";
 import { PlaudConexao } from "@/components/PlaudConexao";
 import { ConfigBot } from "@/components/ConfigBot";
 import { WhatsappConexao } from "@/components/WhatsappConexao";
-import { getGoogleStatus, getIcloudStatus, getLocais, getMe, getRegrasHorario } from "@/lib/api";
+import { TiposAtendimentoManager } from "@/components/TiposAtendimentoManager";
+import {
+  getGoogleStatus,
+  getIcloudStatus,
+  getLocais,
+  getMe,
+  getRegrasHorario,
+  getTiposAtendimento,
+} from "@/lib/api";
 
 export default async function ConfiguracoesPage() {
-  const [locais, regras, googleStatus, icloudStatus, profissional] = await Promise.all([
-    getLocais(),
-    getRegrasHorario(),
-    getGoogleStatus(),
-    getIcloudStatus(),
-    getMe(),
-  ]);
+  const [locais, regras, googleStatus, icloudStatus, profissional, tiposAtendimento] =
+    await Promise.all([
+      getLocais(),
+      getRegrasHorario(),
+      getGoogleStatus(),
+      getIcloudStatus(),
+      getMe(),
+      getTiposAtendimento(true),
+    ]);
 
   return (
     <div>
@@ -35,6 +45,16 @@ export default async function ConfiguracoesPage() {
         <h2 className="mb-4 text-[16px] font-bold">Locais de atendimento</h2>
         <NovoLocalForm />
         <LocaisList locais={locais} />
+      </div>
+
+      <div className="mb-6 rounded-2xl border border-border bg-card p-6 shadow-[0_8px_24px_var(--color-shadow)]">
+        <h2 className="mb-1 text-[16px] font-bold">Tipos de atendimento</h2>
+        <p className="mb-4 text-[14px] text-muted">
+          Cada formato de atendimento com o seu valor e a sua duração. Um mesmo paciente pode usar
+          todos eles — o tipo é escolhido em cada sessão, e o valor já entra preenchido na hora de
+          dar baixa no pagamento.
+        </p>
+        <TiposAtendimentoManager tipos={tiposAtendimento} />
       </div>
 
       <div className="mb-6 rounded-2xl border border-border bg-card p-6 shadow-[0_8px_24px_var(--color-shadow)]">

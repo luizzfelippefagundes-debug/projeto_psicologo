@@ -6,7 +6,7 @@ import { useEffect, useState } from "react";
 import { ClipboardCheck, Lock, LockOpen, Mic, Pencil, Plus, UserX, X } from "lucide-react";
 import { Modal } from "@/components/Modal";
 import { Select } from "@/components/Select";
-import type { PlaudGravacaoDetalhe, PlaudGravacaoDisponivel } from "@/lib/api";
+import type { PlaudGravacaoDetalhe, PlaudGravacaoDisponivel, TipoAtendimento } from "@/lib/api";
 import { textoSimples } from "@/components/MarkdownTexto";
 import { TranscricaoChat } from "@/components/TranscricaoChat";
 import {
@@ -111,6 +111,7 @@ type FormState = {
   observacoes: string;
   recorrencia: RecorrenciaTipo;
   recorrenciaQuantidade: string;
+  tipoAtendimentoId: string;
 };
 
 function sessaoParaFormState(sessao: SessaoPeriodo): FormState {
@@ -132,6 +133,7 @@ function sessaoParaFormState(sessao: SessaoPeriodo): FormState {
     observacoes: sessao.observacoes ?? "",
     recorrencia: "unica",
     recorrenciaQuantidade: "1",
+    tipoAtendimentoId: sessao.tipo_atendimento_id ? String(sessao.tipo_atendimento_id) : "",
   };
 }
 
@@ -146,6 +148,7 @@ function formStateVazio(dataPadrao: string, localId: string, horaPadrao: string)
     observacoes: "",
     recorrencia: "unica",
     recorrenciaQuantidade: "8",
+    tipoAtendimentoId: "",
   };
 }
 
@@ -218,6 +221,7 @@ export function AgendaList({
   locais,
   pacientes,
   regras = [],
+  tiposAtendimento = [],
   tema,
 }: {
   diaISO: string;
@@ -226,6 +230,7 @@ export function AgendaList({
   locais: Local[];
   pacientes: Paciente[];
   regras?: RegraHorario[];
+  tiposAtendimento?: TipoAtendimento[];
   tema?: "classico" | "landing";
 }) {
   const router = useRouter();
@@ -407,6 +412,7 @@ export function AgendaList({
       duracao_minutos: Number(form.duracao),
       modalidade: form.modalidade,
       observacoes: form.observacoes || null,
+      tipo_atendimento_id: form.tipoAtendimentoId ? Number(form.tipoAtendimentoId) : null,
       ...(sessaoEditando
         ? { notificar }
         : {
@@ -1016,6 +1022,37 @@ export function AgendaList({
               options={locais.map((l) => ({ value: String(l.id), label: l.nome }))}
             />
           </div>
+
+          {tiposAtendimento.length > 0 && (
+            <div className="flex flex-col">
+              <label htmlFor="tipo-atendimento" className="mb-1.5 text-sm font-semibold">
+                Tipo de atendimento
+              </label>
+              <Select
+                id="tipo-atendimento"
+                value={form.tipoAtendimentoId}
+                onChange={(value) => {
+                  // escolher o tipo já ajusta a duração do bloco na agenda
+                  const escolhido = tiposAtendimento.find((t) => String(t.id) === value);
+                  setForm({
+                    ...form,
+                    tipoAtendimentoId: value,
+                    duracao: escolhido ? String(escolhido.duracao_minutos) : form.duracao,
+                  });
+                }}
+                options={[
+                  { value: "", label: "Sem tipo definido" },
+                  ...tiposAtendimento.map((t) => ({
+                    value: String(t.id),
+                    label:
+                      t.cobranca === "sessao" && t.valor > 0
+                        ? `${t.nome} — R$ ${t.valor.toLocaleString("pt-BR", { minimumFractionDigits: 2 })} · ${t.duracao_minutos} min`
+                        : `${t.nome} · ${t.duracao_minutos} min`,
+                  })),
+                ]}
+              />
+            </div>
+          )}
 
           <div className="grid grid-cols-2 gap-3">
             <div className="flex flex-col">
