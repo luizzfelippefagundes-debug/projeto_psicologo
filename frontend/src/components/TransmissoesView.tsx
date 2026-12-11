@@ -21,9 +21,11 @@ import {
 } from "lucide-react";
 import { Select } from "@/components/Select";
 import type { Profissional, TransmissoesResumo } from "@/lib/api";
+import type { Paciente } from "@/lib/format";
 
 type Aba = "aniversarios" | "campanhas" | "historico";
 type TipoCampanha = "natal" | "ano_novo" | "personalizada";
+type ModoPublico = "pasta" | "individual";
 
 function formatarPreview(template: string, nomePaciente: string, nomeProfissional: string) {
   const primeiroNome = nomePaciente.trim().split(/\s+/)[0] || "Maria";
@@ -79,6 +81,11 @@ export function TransmissoesView({
   const [filtroPasta, setFiltroPasta] = useState<string>("__todas__");
   const [ignorarJaEnviados, setIgnorarJaEnviados] = useState(true);
   const [confirmarDisparo, setConfirmarDisparo] = useState(false);
+  const [modoPublico, setModoPublico] = useState<ModoPublico>("pasta");
+  const [pacientes, setPacientes] = useState<Paciente[] | null>(null);
+  const [carregandoPacientes, setCarregandoPacientes] = useState(false);
+  const [buscaPaciente, setBuscaPaciente] = useState("");
+  const [pacientesSelecionados, setPacientesSelecionados] = useState<number[]>([]);
 
   // Feedback / loading
   const [atualizando, setAtualizando] = useState(false);
@@ -190,9 +197,40 @@ export function TransmissoesView({
   }
 
   const destinatariosCampanha =
-    filtroPasta === "__todas__"
+    modoPublico === "individual"
+      ? pacientesSelecionados.length
+      : filtroPasta === "__todas__"
       ? resumo.destinatarios_resumo.com_whatsapp
       : resumo.destinatarios_resumo.pastas.find((p) => p.pasta === filtroPasta)?.com_whatsapp ?? 0;
+
+  async function carregarPacientes() {
+    if (pacientes || carregandoPacientes) return;
+    setCarregandoPacientes(true);
+    try {
+      const res = await fetch("/api/pacientes", { cache: "no-store" });
+      if (!res.ok) throw new Error(`Falha ao carregar pacientes (HTTP ${res.status})`);
+      const lista: Paciente[] = await res.json();
+      setPacientes(lista.filter((p) => p.status === "ativo"));
+    } catch (e) {
+      setFeedback({
+        tipo: "erro",
+        texto: e instanceof Error ? e.message : "Não foi possível carregar a lista de pacientes.",
+      });
+    } finally {
+      setCarregandoPacientes(false);
+    }
+  }
+
+  function alternarPacienteSelecionado(id: number) {
+    setPacientesSelecionados((atual) =>
+      atual.includes(id) ? atual.filter((x) => x !== id) : [...atual, id]
+    );
+    setConfirmarDisparo(false);
+  }
+
+  const pacientesFiltrados = (pacientes ?? []).filter((p) =>
+    p.nome.toLowerCase().includes(buscaPaciente.trim().toLowerCase())
+  );
 
   async function executarDisparoCampanha() {
     setConfirmarDisparo(false);
@@ -224,9 +262,11 @@ export function TransmissoesView({
         body: JSON.stringify({
           tipo: tipoCampanha,
           mensagem: mensagemCampanhaAtual(),
-          filtro_pasta: filtroPasta === "__todas__" ? null : filtroPasta,
+          filtro_pasta: modoPublico === "individual" || filtroPasta === "__todas__" ? null : filtroPasta,
           apenas_ativos: true,
-          ignorar_ja_enviados_ano: tipoCampanha === "personalizada" ? false : ignorarJaEnviados,
+          paciente_ids: modoPublico === "individual" ? pacientesSelecionados : null,
+          ignorar_ja_enviados_ano:
+            modoPublico === "individual" || tipoCampanha === "personalizada" ? false : ignorarJaEnviados,
         }),
       });
       const res = await resp.json().catch(() => null);
@@ -653,28 +693,113 @@ export function TransmissoesView({
           <div className="space-y-4 rounded-2xl border border-border bg-card p-5 shadow-sm lg:col-span-5">
             <h2 className="text-base font-bold text-foreground">Público e Envio</h2>
 
-            <div>
-              <label className="mb-1.5 block text-xs font-bold text-foreground">Filtrar por pasta / origem</label>
-              <Select
-                value={filtroPasta}
-                onChange={(v) => {
-                  setFiltroPasta(v);
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setModoPublico("pasta");
                   setConfirmarDisparo(false);
                 }}
-                options={[
-                  {
-                    value: "__todas__",
-                    label: `Todos os pacientes ativos (${resumo.destinatarios_resumo.com_whatsapp} com WhatsApp)`,
-                  },
-                  ...resumo.destinatarios_resumo.pastas.map((p) => ({
-                    value: p.pasta,
-                    label: `${p.pasta} (${p.com_whatsapp} com WhatsApp / ${p.total} total)`,
-                  })),
-                ]}
-              />
+                className={`rounded-xl border px-3 py-2 text-xs font-bold transition ${
+                  modoPublico === "pasta"
+                    ? "border-[#0b2545] bg-[#0b2545] text-white"
+                    : "border-border bg-background text-foreground hover:bg-card"
+                }`}
+              >
+                Por pasta / todos
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setModoPublico("individual");
+                  setConfirmarDisparo(false);
+                  void carregarPacientes();
+                }}
+                className={`rounded-xl border px-3 py-2 text-xs font-bold transition ${
+                  modoPublico === "individual"
+                    ? "border-[#0b2545] bg-[#0b2545] text-white"
+                    : "border-border bg-background text-foreground hover:bg-card"
+                }`}
+              >
+                Selecionar pacientes
+              </button>
             </div>
 
-            {tipoCampanha !== "personalizada" && (
+            {modoPublico === "pasta" ? (
+              <div>
+                <label className="mb-1.5 block text-xs font-bold text-foreground">Filtrar por pasta / origem</label>
+                <Select
+                  value={filtroPasta}
+                  onChange={(v) => {
+                    setFiltroPasta(v);
+                    setConfirmarDisparo(false);
+                  }}
+                  options={[
+                    {
+                      value: "__todas__",
+                      label: `Todos os pacientes ativos (${resumo.destinatarios_resumo.com_whatsapp} com WhatsApp)`,
+                    },
+                    ...resumo.destinatarios_resumo.pastas.map((p) => ({
+                      value: p.pasta,
+                      label: `${p.pasta} (${p.com_whatsapp} com WhatsApp / ${p.total} total)`,
+                    })),
+                  ]}
+                />
+              </div>
+            ) : (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-xs font-bold text-foreground">
+                    Pacientes selecionados ({pacientesSelecionados.length})
+                  </label>
+                  {pacientesSelecionados.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setPacientesSelecionados([])}
+                      className="text-xs font-bold text-rose-600 hover:underline"
+                    >
+                      Limpar seleção
+                    </button>
+                  )}
+                </div>
+                <input
+                  type="text"
+                  value={buscaPaciente}
+                  onChange={(e) => setBuscaPaciente(e.target.value)}
+                  placeholder="Buscar paciente pelo nome..."
+                  className="w-full rounded-xl border border-border bg-background p-2.5 text-sm text-foreground outline-none focus:border-[#1ea1db]"
+                />
+                <div className="max-h-64 space-y-1 overflow-y-auto rounded-xl border border-border bg-background/60 p-2">
+                  {carregandoPacientes ? (
+                    <p className="p-3 text-center text-xs text-muted">Carregando pacientes...</p>
+                  ) : pacientesFiltrados.length === 0 ? (
+                    <p className="p-3 text-center text-xs text-muted">Nenhum paciente encontrado.</p>
+                  ) : (
+                    pacientesFiltrados.map((p) => (
+                      <label
+                        key={p.id}
+                        className="flex cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-sm hover:bg-card"
+                      >
+                        <span className="flex min-w-0 items-center gap-2">
+                          <input
+                            type="checkbox"
+                            checked={pacientesSelecionados.includes(p.id)}
+                            onChange={() => alternarPacienteSelecionado(p.id)}
+                            className="h-4 w-4 shrink-0 accent-[#0b2545]"
+                          />
+                          <span className="truncate font-semibold text-foreground">{p.nome}</span>
+                        </span>
+                        <span className="shrink-0 text-xs text-muted">
+                          {p.telefone ? "" : "sem WhatsApp"}
+                        </span>
+                      </label>
+                    ))
+                  )}
+                </div>
+              </div>
+            )}
+
+            {modoPublico === "pasta" && tipoCampanha !== "personalizada" && (
               <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-border bg-background/70 p-3 text-xs">
                 <input
                   type="checkbox"

@@ -24,6 +24,8 @@ class Settings(BaseSettings):
     # True quando front (Vercel) e back vivem em domínios diferentes (exige HTTPS de verdade).
     # Só desativar pra rodar local sem Docker, com front e back em http://localhost.
     cookie_cross_site: bool = True
+    # liga/desliga o bot do WhatsApp por completo (webhook e tarefas de fundo).
+    bot_habilitado: bool = True
     # lista separada por vírgula de números liberados pro bot responder (modo teste).
     # vazio/None = responde qualquer número (produção de verdade)
     bot_telefones_permitidos: str | None = None
