@@ -54,6 +54,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=[
         "http://localhost:3000",
+        "https://app.noroesteclinic.com.br",
         "https://noroesteclinic.com.br",
         "https://www.noroesteclinic.com.br",
         "https://noroesteclinic.noroestesistemas.com.br",
