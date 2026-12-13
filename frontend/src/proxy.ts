@@ -72,6 +72,6 @@ export const config = {
   // manifest/sw/ícones do PWA também ficam de fora — o navegador busca isso direto
   // (às vezes sem cookie) pra checar instalabilidade, e um redirect pro /entrar quebra isso.
   matcher: [
-    "/((?!_next/static|_next/image|favicon.ico|manifest.webmanifest|manifest-jt.webmanifest|sw.js|logos|icons|icon-.*\\.png|apple-touch-icon.png|.*\\.(?:png|jpg|jpeg|svg|webp|ico)).*)",
+    "/((?!_next/static|_next/image|_vercel|favicon.ico|manifest.webmanifest|manifest-jt.webmanifest|sw.js|logos|icons|icon-.*\\.png|apple-touch-icon.png|.*\\.(?:png|jpg|jpeg|svg|webp|ico)).*)",
   ],
 };

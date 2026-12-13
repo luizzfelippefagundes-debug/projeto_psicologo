@@ -2,6 +2,7 @@ import { ClerkProvider } from "@clerk/nextjs";
 import { ptBR } from "@clerk/localizations";
 import type { Metadata, Viewport } from "next";
 import { Inter, Playfair_Display, Plus_Jakarta_Sans } from "next/font/google";
+import { Analytics } from "@vercel/analytics/next";
 import { PwaRegister } from "@/components/PwaRegister";
 import "./globals.css";
 
@@ -125,6 +126,7 @@ export default function RootLayout({
         >
           <PwaRegister />
           {children}
+          <Analytics />
         </ClerkProvider>
       </body>
     </html>
