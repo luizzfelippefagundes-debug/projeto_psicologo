@@ -1,6 +1,6 @@
 import { clerkMiddleware } from "@clerk/nextjs/server";
 import { NextResponse } from "next/server";
-import type { NextRequest } from "next/server";
+import type { NextFetchEvent, NextRequest } from "next/server";
 
 // Páginas abertas: entrada/cadastro do profissional, aviso de sem acesso, agendamento, anamnese,
 // diário emocional, contratos e portal do paciente. /api/* roda pelo clerkMiddleware (o route handler precisa do auth()),
@@ -26,7 +26,7 @@ function ehRotaAgendarProtegida(pathname: string): string | null {
   return slug;
 }
 
-export default clerkMiddleware(async (auth, request) => {
+const clerkHandler = clerkMiddleware(async (auth, request) => {
   const slug = ehRotaAgendarProtegida(request.nextUrl.pathname);
   if (slug) {
     await auth.protect({
@@ -36,6 +36,23 @@ export default clerkMiddleware(async (auth, request) => {
   const { userId } = await auth();
   return proxyDoProfissional(request, userId);
 });
+
+// O Clerk pode falhar ao validar o handshake de uma sessão antiga (cookie assinado
+// antes de uma rotação de chaves, por exemplo) e lançar um erro em vez de tratar como
+// deslogado — isso derrubava a página inteira com 500. Aqui tratamos o erro como
+// "sem sessão válida", preservando a proteção das rotas que exigem login.
+export default async function proxy(request: NextRequest, event: NextFetchEvent) {
+  try {
+    return await clerkHandler(request, event);
+  } catch (error) {
+    console.error("Clerk: erro no middleware, tratando como deslogado:", error);
+    const slug = ehRotaAgendarProtegida(request.nextUrl.pathname);
+    if (slug) {
+      return NextResponse.redirect(new URL(`/agendar/${slug}/entrar`, request.url));
+    }
+    return proxyDoProfissional(request, null);
+  }
+}
 
 export const config = {
   // /api/* NÃO fica de fora: o route handler (app/api/[...caminho]) usa auth() do Clerk, que
