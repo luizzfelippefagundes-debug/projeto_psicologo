@@ -544,208 +544,232 @@ export function PacienteDetalhe({
         </form>
       </Modal>
 
-      <div className="mb-6 rounded-[28px] border border-border bg-card p-5 shadow-[0_8px_24px_var(--color-shadow)] sm:p-8">
-        <div>
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-start justify-between gap-4">
-              <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-3">
-                  <h1 className="break-words text-2xl font-extrabold sm:text-4xl">{pacienteAtual.nome}</h1>
+      <div className="mb-6 overflow-hidden rounded-[24px] border border-border bg-card shadow-[0_10px_30px_var(--color-shadow)]">
+        {/* Topo: Identidade + Ações */}
+        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-border/70 bg-sidebar/40 px-5 py-5 sm:px-7 sm:py-6">
+          <div className="flex min-w-0 items-center gap-4">
+            <div className="flex h-13 w-13 shrink-0 items-center justify-center rounded-2xl border border-emerald-500/25 bg-gradient-to-br from-emerald-500/20 via-teal-500/10 to-transparent text-lg font-extrabold tracking-tight text-emerald-700 shadow-inner dark:text-emerald-400">
+              {pacienteAtual.nome
+                .trim()
+                .split(/\s+/)
+                .slice(0, 2)
+                .map((p) => p[0]?.toUpperCase() ?? "")
+                .join("")}
+            </div>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <h1 className="break-words text-xl font-extrabold tracking-tight text-fg sm:text-2xl">
+                  {pacienteAtual.nome}
+                </h1>
+                <span
+                  className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
+                    ativo
+                      ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
+                      : "border-border bg-sidebar text-muted"
+                  }`}
+                >
                   <span
-                    className={`shrink-0 whitespace-nowrap rounded-full border border-border px-3 py-1 text-[10.5px] font-extrabold uppercase tracking-wider ${
-                      ativo ? "bg-accent-soft text-accent-dark" : "bg-card text-muted"
+                    className={`h-1.5 w-1.5 rounded-full ${
+                      ativo ? "bg-emerald-500" : "bg-muted"
                     }`}
-                  >
-                    {ativo ? "Ativo" : "Inativo"}
-                  </span>
-                </div>
-                {pacienteAtual.email && (
-                  <p className="mt-1 break-all text-[15px] text-muted sm:text-[17px]">{pacienteAtual.email}</p>
-                )}
-                <p className="mt-1 text-[12.5px] text-muted">
-                  Paciente desde {formatDataHoraBrasilia(pacienteAtual.criado_em)}
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={abrirModalDesconto}
-                  className={`flex shrink-0 items-center gap-2 rounded-xl border px-4 py-2.5 text-[11.5px] font-extrabold uppercase tracking-wider transition-colors shadow-sm ${
-                    temDescontoPaciente
-                      ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-500 hover:bg-emerald-500 hover:text-white"
-                      : "border-border bg-card text-fg hover:border-accent hover:text-accent"
-                  }`}
-                >
-                  <Tag className="h-4 w-4" strokeWidth={2.25} />
-                  {temDescontoPaciente
-                    ? pacienteAtual.valor_sessao_personalizado != null
-                      ? `Valor R$ ${Number(pacienteAtual.valor_sessao_personalizado).toLocaleString("pt-BR", { minimumFractionDigits: 2 })}`
-                      : `Desconto ${Number(pacienteAtual.desconto_padrao_percentual)}%`
-                    : "Dar Desconto"}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setModalEditarAberto(true)}
-                  className="flex shrink-0 items-center gap-2 rounded-xl border border-border bg-card px-4 py-2.5 text-[11.5px] font-extrabold uppercase tracking-wider text-fg transition-colors hover:border-accent hover:text-accent shadow-sm"
-                >
-                  <Edit3 className="h-4 w-4" strokeWidth={2.25} />
-                  Editar Dados
-                </button>
-                <button
-                  type="button"
-                  disabled={alternandoStatus}
-                  onClick={alternarStatusPaciente}
-                  className={`flex shrink-0 items-center gap-2 rounded-xl border px-4 py-2.5 text-[11.5px] font-extrabold uppercase tracking-wider transition-colors shadow-sm disabled:opacity-50 ${
-                    pacienteAtual.status === "ativo"
-                      ? "border-border bg-card text-muted hover:border-red-500/40 hover:text-red-500"
-                      : "border-emerald-500/35 bg-emerald-500/10 text-emerald-600 hover:bg-emerald-500 hover:text-white"
-                  }`}
-                >
-                  {pacienteAtual.status === "ativo" ? (
-                    <>
-                      <XCircle className="h-4 w-4" strokeWidth={2.25} />
-                      Desativar
-                    </>
-                  ) : (
-                    <>
-                      <CheckCircle2 className="h-4 w-4" strokeWidth={2.25} />
-                      Reativar
-                    </>
-                  )}
-                </button>
-                {linkWhatsapp && (
-                  <a
-                    href={linkWhatsapp}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="flex shrink-0 items-center gap-2 rounded-xl border border-border bg-accent-soft px-4 py-2.5 text-[11.5px] font-extrabold uppercase tracking-wider text-accent-dark transition-colors hover:bg-accent hover:text-white"
-                  >
-                    <MessageCircle className="h-4 w-4" strokeWidth={2.25} />
-                    WhatsApp
-                  </a>
-                )}
-                {pacienteAtual.token_diario && (
-                  <a
-                    href={`/paciente/${pacienteAtual.token_diario}`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="flex shrink-0 items-center gap-2 rounded-xl border border-teal-500/30 bg-teal-500/10 px-4 py-2.5 text-[11.5px] font-extrabold uppercase tracking-wider text-teal-600 dark:text-teal-400 transition-colors hover:bg-teal-500 hover:text-white shadow-sm"
-                  >
-                    <ExternalLink className="h-4 w-4" strokeWidth={2.25} />
-                    Espaço do Paciente
-                  </a>
-                )}
-              </div>
-            </div>
-
-            <div className="mt-7 grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
-              <InfoTile Icon={Phone} label="Telefone" valor={telLimpo} />
-              <InfoTile Icon={Mail} label="E-mail" valor={pacienteAtual.email ?? "—"} />
-              <InfoTile Icon={Cake} label="Nascimento" valor={formatNascimento(pacienteAtual.data_nascimento)} />
-              <InfoTile
-                Icon={Users}
-                label="Atendimento"
-                valor={pacienteAtual.tipo_atendimento === "individual" ? "Individual" : "Casal"}
-              />
-              <InfoTile Icon={Stethoscope} label="Procedimento" valor={labelProcedimento(pacienteAtual.tipo_procedimento)} />
-              <InfoTile
-                Icon={CalendarClock}
-                label="Próxima sessão"
-                valor={pacienteAtual.proxima_sessao ? formatDataHoraBrasilia(pacienteAtual.proxima_sessao) : "—"}
-              />
-            </div>
-            {temDescontoPaciente && (
-              <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-emerald-500/25 bg-emerald-500/5 px-4 py-3 text-[13px]">
-                <span className="font-semibold text-fg">
-                  Condição especial ativa:{" "}
-                  <strong className="text-emerald-500">
-                    R$ {valorComDescontoPaciente.toLocaleString("pt-BR", { minimumFractionDigits: 2 })} / sessão
-                  </strong>
-                  {pacienteAtual.desconto_padrao_percentual ? (
-                    <span className="ml-1.5 text-muted">
-                      ({Number(pacienteAtual.desconto_padrao_percentual)}% de desconto sobre R${" "}
-                      {valorConsultaPadrao.toLocaleString("pt-BR", { minimumFractionDigits: 2 })})
-                    </span>
-                  ) : null}
+                  />
+                  {ativo ? "Ativo" : "Inativo"}
                 </span>
-                <button
-                  type="button"
-                  onClick={abrirModalDesconto}
-                  className="text-[12px] font-bold text-accent hover:underline"
-                >
-                  Alterar
-                </button>
               </div>
+              <p className="mt-0.5 text-[12.5px] text-muted">
+                Paciente desde {formatDataHoraBrasilia(pacienteAtual.criado_em)}
+                {pacienteAtual.email ? ` • ${pacienteAtual.email}` : ""}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={abrirModalDesconto}
+              className={`inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-xl border px-3 text-[12px] font-semibold transition-all ${
+                temDescontoPaciente
+                  ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-700 hover:bg-emerald-600 hover:text-white dark:text-emerald-400"
+                  : "border-border bg-card text-fg hover:border-muted/60 hover:bg-sidebar"
+              }`}
+            >
+              <Tag className="h-3.5 w-3.5" strokeWidth={2} />
+              {temDescontoPaciente
+                ? pacienteAtual.valor_sessao_personalizado != null
+                  ? `R$ ${Number(pacienteAtual.valor_sessao_personalizado).toLocaleString("pt-BR", { minimumFractionDigits: 2 })}`
+                  : `${Number(pacienteAtual.desconto_padrao_percentual)}% desc.`
+                : "Desconto"}
+            </button>
+            <button
+              type="button"
+              onClick={() => setModalEditarAberto(true)}
+              className="inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-xl border border-border bg-card px-3 text-[12px] font-semibold text-fg transition-all hover:border-muted/60 hover:bg-sidebar"
+            >
+              <Edit3 className="h-3.5 w-3.5 text-muted" strokeWidth={2} />
+              Editar
+            </button>
+            <button
+              type="button"
+              disabled={alternandoStatus}
+              onClick={alternarStatusPaciente}
+              className={`inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-xl border px-3 text-[12px] font-semibold transition-all disabled:opacity-50 ${
+                pacienteAtual.status === "ativo"
+                  ? "border-border bg-card text-muted hover:border-red-500/40 hover:bg-red-500/5 hover:text-red-500"
+                  : "border-emerald-500/35 bg-emerald-500/10 text-emerald-600 hover:bg-emerald-600 hover:text-white"
+              }`}
+            >
+              {pacienteAtual.status === "ativo" ? (
+                <>
+                  <XCircle className="h-3.5 w-3.5" strokeWidth={2} />
+                  Desativar
+                </>
+              ) : (
+                <>
+                  <CheckCircle2 className="h-3.5 w-3.5" strokeWidth={2} />
+                  Reativar
+                </>
+              )}
+            </button>
+            {linkWhatsapp && (
+              <a
+                href={linkWhatsapp}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl border border-border bg-card px-3 text-[12px] font-semibold text-fg transition-all hover:border-emerald-500/40 hover:bg-emerald-500/10 hover:text-emerald-600 dark:hover:text-emerald-400"
+              >
+                <MessageCircle className="h-3.5 w-3.5 text-emerald-500" strokeWidth={2} />
+                WhatsApp
+              </a>
+            )}
+            {pacienteAtual.token_diario && (
+              <a
+                href={`/paciente/${pacienteAtual.token_diario}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 text-[12px] font-semibold text-emerald-700 transition-all hover:bg-emerald-600 hover:text-white dark:text-emerald-400"
+              >
+                <ExternalLink className="h-3.5 w-3.5" strokeWidth={2} />
+                Espaço do Paciente
+              </a>
             )}
           </div>
         </div>
 
-        <div className="mt-7 flex flex-wrap items-center gap-1.5 border-t border-border pt-5">
-          {tags.map((tag) => (
-            <span
-              key={tag}
-              className="flex items-center gap-1 rounded-full bg-accent-soft px-3 py-1 text-[12px] font-bold text-accent-dark"
-            >
-              {tag}
+        {/* Grade de informações */}
+        <div className="px-5 py-5 sm:px-7">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            <InfoTile Icon={Phone} label="Telefone" valor={telLimpo} />
+            <InfoTile Icon={Mail} label="E-mail" valor={pacienteAtual.email ?? "—"} />
+            <InfoTile Icon={Cake} label="Nascimento" valor={formatNascimento(pacienteAtual.data_nascimento)} />
+            <InfoTile
+              Icon={Users}
+              label="Atendimento"
+              valor={pacienteAtual.tipo_atendimento === "individual" ? "Individual" : "Casal"}
+            />
+            <InfoTile Icon={Stethoscope} label="Procedimento" valor={labelProcedimento(pacienteAtual.tipo_procedimento)} />
+            <InfoTile
+              Icon={CalendarClock}
+              label="Próxima sessão"
+              valor={pacienteAtual.proxima_sessao ? formatDataHoraBrasilia(pacienteAtual.proxima_sessao) : "—"}
+            />
+          </div>
+
+          {temDescontoPaciente && (
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/25 bg-emerald-500/5 px-4 py-2.5 text-[12.5px]">
+              <span className="font-medium text-fg">
+                Condição especial ativa:{" "}
+                <strong className="text-emerald-600 dark:text-emerald-400">
+                  R$ {valorComDescontoPaciente.toLocaleString("pt-BR", { minimumFractionDigits: 2 })} / sessão
+                </strong>
+                {pacienteAtual.desconto_padrao_percentual ? (
+                  <span className="ml-1.5 text-muted">
+                    ({Number(pacienteAtual.desconto_padrao_percentual)}% de desconto sobre R${" "}
+                    {valorConsultaPadrao.toLocaleString("pt-BR", { minimumFractionDigits: 2 })})
+                  </span>
+                ) : null}
+              </span>
               <button
                 type="button"
-                onClick={() => removerTag(tag)}
-                className="ml-0.5 leading-none text-accent-dark/50 hover:text-accent-dark"
+                onClick={abrirModalDesconto}
+                className="cursor-pointer text-[12px] font-bold text-emerald-600 hover:underline dark:text-emerald-400"
               >
-                ×
+                Alterar
               </button>
-            </span>
-          ))}
-          {adicionandoTag ? (
-            <input
-              ref={tagInputRef}
-              type="text"
-              value={tagInput}
-              onChange={(e) => setTagInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" || e.key === ",") {
-                  e.preventDefault();
-                  adicionarTag(tagInput);
-                  setAdicionandoTag(false);
-                } else if (e.key === "Escape") {
-                  setTagInput("");
-                  setAdicionandoTag(false);
-                }
-              }}
-              onBlur={() => {
-                if (tagInput.trim()) adicionarTag(tagInput);
-                setAdicionandoTag(false);
-                setTagInput("");
-              }}
-              placeholder="Palavra-chave..."
-              autoFocus
-              className="w-36 rounded-full border border-accent bg-transparent px-3 py-1 text-[12px] focus:outline-none"
-            />
-          ) : (
-            <button
-              type="button"
-              onClick={() => setAdicionandoTag(true)}
-              title="Adicionar palavra-chave"
-              aria-label="Adicionar palavra-chave"
-              className="botao-tag-mais"
-            >
-              <Plus className="icone-tag-mais h-3.5 w-3.5" strokeWidth={2.75} />
-              <span className="texto-tag-mais">+</span>
-              <span className="rotulo-tag-mais">Palavra-chave</span>
-            </button>
+            </div>
           )}
+
+          {/* Etiquetas / Palavras-chave */}
+          <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-border/60 pt-4">
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted">
+              <Tag className="h-3 w-3" />
+              Etiquetas:
+            </span>
+            {tags.map((tag) => (
+              <span
+                key={tag}
+                className="inline-flex items-center gap-1.5 rounded-full border border-border/70 bg-sidebar px-3 py-1 text-[12px] font-medium text-fg"
+              >
+                {tag}
+                <button
+                  type="button"
+                  onClick={() => removerTag(tag)}
+                  aria-label={`Remover etiqueta ${tag}`}
+                  className="cursor-pointer rounded-full text-muted transition-colors hover:text-fg"
+                >
+                  ×
+                </button>
+              </span>
+            ))}
+            {adicionandoTag ? (
+              <input
+                ref={tagInputRef}
+                type="text"
+                value={tagInput}
+                onChange={(e) => setTagInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === ",") {
+                    e.preventDefault();
+                    adicionarTag(tagInput);
+                    setAdicionandoTag(false);
+                  } else if (e.key === "Escape") {
+                    setTagInput("");
+                    setAdicionandoTag(false);
+                  }
+                }}
+                onBlur={() => {
+                  if (tagInput.trim()) adicionarTag(tagInput);
+                  setAdicionandoTag(false);
+                  setTagInput("");
+                }}
+                placeholder="Ex: TDAH, ansiedade..."
+                autoFocus
+                className="w-40 rounded-full border border-accent-dark/60 bg-sidebar px-3 py-1 text-[12px] text-fg placeholder:text-muted/70 focus:outline-none focus:ring-2 focus:ring-accent/20"
+              />
+            ) : (
+              <button
+                type="button"
+                onClick={() => setAdicionandoTag(true)}
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-border/80 bg-sidebar/70 px-3 py-1 text-[12px] font-semibold text-muted transition-all hover:border-muted/60 hover:bg-accent-soft hover:text-fg"
+              >
+                <Plus className="h-3.5 w-3.5" strokeWidth={2.25} />
+                Adicionar etiqueta
+              </button>
+            )}
+          </div>
         </div>
       </div>
 
-      <div className="mb-6 overflow-x-auto rounded-2xl border border-border bg-card p-1.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden md:overflow-visible">
+      <div className="mb-6 overflow-x-auto rounded-2xl border border-border bg-card p-1.5 shadow-sm [scrollbar-width:none] [&::-webkit-scrollbar]:hidden md:overflow-visible">
         <div className="flex min-w-max gap-1 md:min-w-0 md:flex-wrap">
           {ABAS.map((a) => (
             <button
               key={a}
               type="button"
               onClick={() => setAba(a)}
-              className={`shrink-0 whitespace-nowrap rounded-xl px-3.5 py-2 text-[11.5px] font-extrabold uppercase tracking-wider transition-colors ${
-                aba === a ? "bg-accent text-white shadow-sm" : "text-muted hover:text-fg"
+              className={`shrink-0 cursor-pointer whitespace-nowrap rounded-xl px-3.5 py-2 text-[12.5px] font-semibold transition-all ${
+                aba === a
+                  ? "bg-accent text-white shadow-sm"
+                  : "text-muted hover:bg-sidebar hover:text-fg"
               }`}
             >
               {a}
@@ -1390,14 +1414,22 @@ function formatNascimento(data: string | null): string {
 }
 
 function InfoTile({ Icon, label, valor }: { Icon: LucideIcon; label: string; valor: string }) {
+  const vazio = !valor || valor === "—";
   return (
-    <div className="flex min-w-0 items-center gap-3.5">
-      <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-muted">
-        <Icon className="h-5 w-5" strokeWidth={2} />
+    <div className="flex min-w-0 items-center gap-3 rounded-2xl border border-border/60 bg-sidebar/50 px-3.5 py-3 transition-colors hover:border-border">
+      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-border/60 bg-card text-muted">
+        <Icon className="h-4 w-4" strokeWidth={1.9} />
       </span>
       <div className="min-w-0">
-        <p className="text-[10.5px] font-extrabold uppercase tracking-wider text-muted">{label}</p>
-        <p className="mt-0.5 break-words text-[14.5px] font-bold leading-snug">{valor}</p>
+        <p className="text-[10.5px] font-semibold uppercase tracking-wider text-muted">{label}</p>
+        <p
+          className={`mt-0.5 truncate text-[13.5px] leading-snug ${
+            vazio ? "font-normal text-muted/60" : "font-semibold text-fg"
+          }`}
+          title={vazio ? undefined : valor}
+        >
+          {vazio ? "Não informado" : valor}
+        </p>
       </div>
     </div>
   );
