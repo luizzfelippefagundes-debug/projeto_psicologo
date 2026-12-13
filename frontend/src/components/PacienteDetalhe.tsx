@@ -12,12 +12,14 @@ import {
   DollarSign,
   Edit3,
   ExternalLink,
+  Loader2,
   Mail,
   MessageCircle,
   Percent,
   Phone,
   Plus,
   Radio,
+  Save,
   ShieldCheck,
   Sparkles,
   Stethoscope,
@@ -156,6 +158,65 @@ export function PacienteDetalhe({
     });
     setSalvandoAnotacoes(false);
     setAnotacoesSalvas(true);
+  }
+
+  const [novaEvolucaoPlaud, setNovaEvolucaoPlaud] = useState<EvolucaoProntuario | null>(null);
+  const [acaoPlaudIA, setAcaoPlaudIA] = useState<{ nonce: number; texto: string; titulo: string } | null>(null);
+  const [salvandoPlaudCard, setSalvandoPlaudCard] = useState(false);
+  const [plaudCardSalvo, setPlaudCardSalvo] = useState(false);
+
+  async function salvarPlaudNoProntuario(gravacao: PlaudGravacaoPaciente) {
+    const conteudo = (gravacao.resumo || gravacao.transcricao || gravacao.texto_curto || "").trim();
+    if (!conteudo || salvandoPlaudCard) return;
+    const titulo = gravacao.titulo || "Registro Plaud";
+    setSalvandoPlaudCard(true);
+    try {
+      const res = await fetch(`${API_URL}/pacientes/${pacienteAtual.id}/evolucoes`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          paciente_id: pacienteAtual.id,
+          sessao_id: gravacao.sessao_id ?? null,
+          demanda: titulo,
+          intervencao: "",
+          evolucao: conteudo,
+          encaminhamentos: null,
+          notas_confidenciais: null,
+        }),
+      });
+      if (!res.ok) throw new Error("Falha ao salvar");
+      const { id } = await res.json();
+      setNovaEvolucaoPlaud({
+        id,
+        sessao_id: gravacao.sessao_id ?? null,
+        data_registro: new Date().toISOString().split("T")[0],
+        demanda: titulo,
+        intervencao: "",
+        evolucao: conteudo,
+        encaminhamentos: null,
+        notas_confidenciais: null,
+        criado_em: new Date().toISOString(),
+      });
+      setPlaudCardSalvo(true);
+      setAba("Prontuário CFP");
+      setTimeout(() => setPlaudCardSalvo(false), 2500);
+    } catch {
+      alert("Não foi possível salvar o resumo do Plaud no prontuário.");
+    } finally {
+      setSalvandoPlaudCard(false);
+    }
+  }
+
+  function gerarCfpDoPlaud(gravacao: PlaudGravacaoPaciente) {
+    const texto = (gravacao.resumo || gravacao.transcricao || gravacao.texto_curto || "").trim();
+    setAba("Prontuário CFP");
+    if (texto) {
+      setAcaoPlaudIA({
+        nonce: Date.now(),
+        texto,
+        titulo: gravacao.titulo || "Registro Plaud",
+      });
+    }
   }
 
   async function adicionarTag(tag: string) {
@@ -698,7 +759,10 @@ export function PacienteDetalhe({
           {ultimaGravacaoPlaud && (
             <CardUltimoResumoPlaud
               gravacao={ultimaGravacaoPlaud}
-              onIrParaProntuario={() => setAba("Prontuário CFP")}
+              salvandoProntuario={salvandoPlaudCard}
+              salvoNoProntuario={plaudCardSalvo}
+              onSalvarNoProntuario={() => salvarPlaudNoProntuario(ultimaGravacaoPlaud)}
+              onGerarCfpIA={() => gerarCfpDoPlaud(ultimaGravacaoPlaud)}
               onIrParaModeloLaudo={() => setAba("Modelo de Laudo")}
             />
           )}
@@ -754,11 +818,19 @@ export function PacienteDetalhe({
           {ultimaGravacaoPlaud && (
             <CardUltimoResumoPlaud
               gravacao={ultimaGravacaoPlaud}
-              onIrParaProntuario={() => {}}
+              salvandoProntuario={salvandoPlaudCard}
+              salvoNoProntuario={plaudCardSalvo}
+              onSalvarNoProntuario={() => salvarPlaudNoProntuario(ultimaGravacaoPlaud)}
+              onGerarCfpIA={() => gerarCfpDoPlaud(ultimaGravacaoPlaud)}
               onIrParaModeloLaudo={() => setAba("Modelo de Laudo")}
             />
           )}
-          <ProntuarioEvolucaoTab pacienteId={pacienteAtual.id} evolucoesIniciais={evolucoes ?? []} />
+          <ProntuarioEvolucaoTab
+            pacienteId={pacienteAtual.id}
+            evolucoesIniciais={evolucoes ?? []}
+            novaEvolucaoExterna={novaEvolucaoPlaud}
+            acaoPlaudIA={acaoPlaudIA}
+          />
         </div>
       )}
 
@@ -1348,11 +1420,17 @@ function StatCard({ Icon, label, valor, cor }: { Icon: LucideIcon; label: string
 
 function CardUltimoResumoPlaud({
   gravacao,
-  onIrParaProntuario,
+  salvandoProntuario,
+  salvoNoProntuario,
+  onSalvarNoProntuario,
+  onGerarCfpIA,
   onIrParaModeloLaudo,
 }: {
   gravacao: PlaudGravacaoPaciente;
-  onIrParaProntuario: () => void;
+  salvandoProntuario: boolean;
+  salvoNoProntuario: boolean;
+  onSalvarNoProntuario: () => void;
+  onGerarCfpIA: () => void;
   onIrParaModeloLaudo: () => void;
 }) {
   const [copiado, setCopiado] = useState(false);
@@ -1392,23 +1470,38 @@ function CardUltimoResumoPlaud({
           <button
             type="button"
             onClick={copiar}
-            className="flex items-center gap-1.5 rounded-xl border border-border bg-card px-3 py-1.5 text-[12px] font-bold text-fg hover:border-accent hover:text-accent transition-colors"
+            className="flex items-center gap-1.5 rounded-xl border border-border bg-card px-3 py-1.5 text-[12px] font-bold text-fg hover:border-accent hover:text-accent transition-colors cursor-pointer"
           >
             {copiado ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
             {copiado ? "Copiado!" : "Copiar Resumo"}
           </button>
           <button
             type="button"
-            onClick={onIrParaProntuario}
-            className="flex items-center gap-1.5 rounded-xl bg-accent-soft px-3 py-1.5 text-[12px] font-bold text-accent-dark hover:bg-accent hover:text-white transition-colors"
+            disabled={salvandoProntuario}
+            onClick={onSalvarNoProntuario}
+            className="flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-1.5 text-[12px] font-bold text-white shadow-sm hover:bg-emerald-700 disabled:opacity-60 transition-colors cursor-pointer"
+          >
+            {salvandoProntuario ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : salvoNoProntuario ? (
+              <Check className="h-3.5 w-3.5" />
+            ) : (
+              <Save className="h-3.5 w-3.5" />
+            )}
+            {salvoNoProntuario ? "Salvo no Prontuário!" : "Salvar no Prontuário"}
+          </button>
+          <button
+            type="button"
+            onClick={onGerarCfpIA}
+            className="flex items-center gap-1.5 rounded-xl bg-accent-soft px-3 py-1.5 text-[12px] font-bold text-accent-dark hover:bg-accent hover:text-white transition-colors cursor-pointer"
           >
             <Sparkles className="h-3.5 w-3.5" />
-            Evolução CFP
+            Gerar CFP com IA
           </button>
           <button
             type="button"
             onClick={onIrParaModeloLaudo}
-            className="flex items-center gap-1.5 rounded-xl bg-accent px-3 py-1.5 text-[12px] font-bold text-white shadow-sm hover:bg-accent-dark transition-colors"
+            className="flex items-center gap-1.5 rounded-xl bg-accent px-3 py-1.5 text-[12px] font-bold text-white shadow-sm hover:bg-accent-dark transition-colors cursor-pointer"
           >
             <Sparkles className="h-3.5 w-3.5" />
             Enquadrar no Modelo de Laudo

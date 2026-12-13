@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Plus,
   FileText,
@@ -82,10 +82,15 @@ const TEMPLATES_CFP: TemplateCFP[] = [
 export function ProntuarioEvolucaoTab({
   pacienteId,
   evolucoesIniciais,
+  novaEvolucaoExterna,
+  acaoPlaudIA,
 }: {
   pacienteId: number;
   evolucoesIniciais: EvolucaoProntuario[];
+  novaEvolucaoExterna?: EvolucaoProntuario | null;
+  acaoPlaudIA?: { nonce: number; texto: string; titulo: string } | null;
 }) {
+  const secaoRef = useRef<HTMLDivElement>(null);
   const [evolucoes, setEvolucoes] = useState<EvolucaoProntuario[]>(evolucoesIniciais);
   const [mostrandoForm, setMostrandoForm] = useState(false);
   const [salvando, setSalvando] = useState(false);
@@ -340,8 +345,28 @@ export function ProntuarioEvolucaoTab({
     }
   }
 
+  useEffect(() => {
+    if (!novaEvolucaoExterna) return;
+    setEvolucoes((prev) =>
+      prev.some((e) => e.id === novaEvolucaoExterna.id) ? prev : [novaEvolucaoExterna, ...prev]
+    );
+    setExpandidoId(novaEvolucaoExterna.id);
+    secaoRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, [novaEvolucaoExterna]);
+
+  useEffect(() => {
+    if (!acaoPlaudIA?.texto) return;
+    setTituloPlaud(acaoPlaudIA.titulo);
+    setTextoIA(acaoPlaudIA.texto);
+    setMostrandoForm(false);
+    setMostrandoIA(true);
+    secaoRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    void handleGerarComIA(acaoPlaudIA.texto);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [acaoPlaudIA?.nonce]);
+
   return (
-    <div className="space-y-6">
+    <div ref={secaoRef} className="space-y-6">
       {/* Cabeçalho */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
