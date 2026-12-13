@@ -2,13 +2,25 @@ import { clerkMiddleware } from "@clerk/nextjs/server";
 import { NextResponse } from "next/server";
 import type { NextFetchEvent, NextRequest } from "next/server";
 
+const LANDING_ORIGIN = "https://noroeste-landing.vercel.app";
+const ROTAS_LANDING = new Set(["/privacidade", "/termos", "/imagem-og", "/api/lead", "/api/evento"]);
+
 // Páginas abertas: entrada/cadastro do profissional, aviso de sem acesso, agendamento, anamnese,
 // diário emocional, contratos e portal do paciente. /api/* roda pelo clerkMiddleware (o route handler precisa do auth()),
 // mas nunca redireciona: sem sessão, quem responde é o backend (401).
 const ABERTAS = ["/entrar", "/cadastro", "/sem-acesso", "/agendar", "/anamnese", "/validar", "/diario", "/contrato", "/paciente", "/api", "/logos", "/icons", "/manifest-jt.webmanifest"];
 
 function proxyDoProfissional(request: NextRequest, userId: string | null) {
-  const { pathname } = request.nextUrl;
+  const { pathname, search } = request.nextUrl;
+  // Rotas públicas da landing page (privacidade, termos, OG e formulário de contato)
+  if (ROTAS_LANDING.has(pathname)) {
+    return NextResponse.rewrite(new URL(`${LANDING_ORIGIN}${pathname}${search}`));
+  }
+  // Visitante não logado na raiz vê a landing page de vendas em noroesteclinic.com.br;
+  // quem já está logado (ex.: PWA instalado da profissional) entra direto no painel.
+  if (!userId && pathname === "/") {
+    return NextResponse.rewrite(new URL(`${LANDING_ORIGIN}/${search}`));
+  }
   if (ABERTAS.some((p) => pathname.startsWith(p))) return NextResponse.next();
   if (!userId) return NextResponse.redirect(new URL("/entrar", request.url));
   return NextResponse.next();
