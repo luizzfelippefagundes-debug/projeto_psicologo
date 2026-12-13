@@ -8,6 +8,8 @@ import {
   CalendarDays,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Copy,
   DollarSign,
   Edit3,
@@ -1466,9 +1468,11 @@ function CardUltimoResumoPlaud({
   onIrParaModeloLaudo: () => void;
 }) {
   const [copiado, setCopiado] = useState(false);
+  const [resumoAberto, setResumoAberto] = useState(false);
   const [expandido, setExpandido] = useState(false);
 
   const textoResumo = gravacao.resumo || gravacao.texto_curto || "Resumo ainda não processado.";
+  const resumoLongo = textoResumo.length > 260 || textoResumo.split("\n").length > 4;
 
   async function copiar() {
     await navigator.clipboard.writeText(textoResumo);
@@ -1538,22 +1542,70 @@ function CardUltimoResumoPlaud({
             <Sparkles className="h-3.5 w-3.5" />
             Enquadrar no Modelo de Laudo
           </button>
+          {resumoLongo && (
+            <button
+              type="button"
+              onClick={() => setResumoAberto((v) => !v)}
+              title={resumoAberto ? "Recolher resumo" : "Expandir resumo"}
+              className="flex items-center gap-1 rounded-xl border border-border bg-sidebar px-2.5 py-1.5 text-[12px] font-semibold text-muted hover:border-muted/60 hover:text-fg transition-colors cursor-pointer"
+            >
+              {resumoAberto ? (
+                <>
+                  <ChevronUp className="h-4 w-4" />
+                  Recolher
+                </>
+              ) : (
+                <>
+                  <ChevronDown className="h-4 w-4" />
+                  Expandir
+                </>
+              )}
+            </button>
+          )}
         </div>
       </div>
 
       <div className="mt-4">
         <p className="text-[11px] font-extrabold uppercase tracking-wider text-muted">Resumo Clínico da Sessão</p>
-        <p className="mt-1.5 text-[14px] leading-relaxed text-fg/90 whitespace-pre-wrap">
-          {textoResumo}
-        </p>
+        <div className="relative mt-1.5">
+          <p
+            className={`text-[14px] leading-relaxed text-fg/90 whitespace-pre-wrap transition-all ${
+              !resumoAberto && resumoLongo ? "max-h-28 overflow-hidden" : ""
+            }`}
+          >
+            {textoResumo}
+          </p>
+          {!resumoAberto && resumoLongo && (
+            <div className="pointer-events-none absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t from-card via-card/85 to-transparent" />
+          )}
+        </div>
+        {resumoLongo && (
+          <button
+            type="button"
+            onClick={() => setResumoAberto((v) => !v)}
+            className="mt-2 inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-border/80 bg-sidebar/70 px-3 py-1.5 text-[12px] font-semibold text-fg transition-colors hover:bg-accent-soft"
+          >
+            {resumoAberto ? (
+              <>
+                <ChevronUp className="h-3.5 w-3.5 text-muted" />
+                Recolher resumo
+              </>
+            ) : (
+              <>
+                <ChevronDown className="h-3.5 w-3.5 text-muted" />
+                Ler resumo completo
+              </>
+            )}
+          </button>
+        )}
       </div>
 
-      {gravacao.transcricao && (
+      {resumoAberto && gravacao.transcricao && (
         <div className="mt-4 border-t border-border/60 pt-3">
           <button
             type="button"
             onClick={() => setExpandido(!expandido)}
-            className="text-[12.5px] font-bold text-accent hover:underline"
+            className="cursor-pointer text-[12.5px] font-bold text-accent-dark hover:underline"
           >
             {expandido ? "Ocultar Transcrição Completa" : "Ver Transcrição Completa da Gravação"}
           </button>
