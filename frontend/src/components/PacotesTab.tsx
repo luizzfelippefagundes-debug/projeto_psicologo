@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import type { PacoteSessao } from "@/lib/api";
 import { formatDataBrasilia, formatHoraBrasilia, type Paciente, type SessaoHistorico } from "@/lib/format";
+import { Select } from "@/components/Select";
 
 type Props = {
   paciente: Paciente;
@@ -438,31 +439,31 @@ export function PacotesTab({ paciente, pacotesIniciais, sessoesDisponiveis = [] 
                 <label className="block text-[12.5px] font-bold text-fg mb-1">
                   Forma de Pagamento *
                 </label>
-                <select
+                <Select
                   value={formaPagamento}
-                  onChange={(e) => setFormaPagamento(e.target.value)}
-                  className="w-full rounded-xl border border-border bg-sidebar px-3 py-2 text-[13.5px] text-fg focus:border-accent focus:outline-none"
-                >
-                  <option value="Pix">Pix</option>
-                  <option value="Cartão de Crédito">Cartão de Crédito</option>
-                  <option value="Cartão de Débito">Cartão de Débito</option>
-                  <option value="Dinheiro">Dinheiro</option>
-                  <option value="Transferência Bancária">Transferência Bancária</option>
-                </select>
+                  onChange={setFormaPagamento}
+                  options={[
+                    { value: "Pix", label: "Pix" },
+                    { value: "Cartão de Crédito", label: "Cartão de Crédito" },
+                    { value: "Cartão de Débito", label: "Cartão de Débito" },
+                    { value: "Dinheiro", label: "Dinheiro" },
+                    { value: "Transferência Bancária", label: "Transferência Bancária" },
+                  ]}
+                />
               </div>
 
               <div>
                 <label className="block text-[12.5px] font-bold text-fg mb-1">
                   Status do Pagamento *
                 </label>
-                <select
+                <Select
                   value={statusPagamento}
-                  onChange={(e) => setStatusPagamento(e.target.value as any)}
-                  className="w-full rounded-xl border border-border bg-sidebar px-3 py-2 text-[13.5px] text-fg focus:border-accent focus:outline-none"
-                >
-                  <option value="pago">Já Quitado / Pago</option>
-                  <option value="pendente">Pendente de Pagamento</option>
-                </select>
+                  onChange={(v) => setStatusPagamento(v as "pago" | "pendente")}
+                  options={[
+                    { value: "pago", label: "Já Quitado / Pago" },
+                    { value: "pendente", label: "Pendente de Pagamento" },
+                  ]}
+                />
               </div>
             </div>
 
@@ -528,19 +529,16 @@ export function PacotesTab({ paciente, pacotesIniciais, sessoesDisponiveis = [] 
               <label className="block text-[12.5px] font-bold text-fg mb-1">
                 Consulta Realizada *
               </label>
-              <select
+              <Select
                 value={sessaoSelecionadaId}
-                onChange={(e) => setSessaoSelecionadaId(e.target.value)}
-                required
-                className="w-full rounded-xl border border-border bg-sidebar px-3 py-2 text-[13.5px] text-fg focus:border-accent focus:outline-none"
-              >
-                <option value="">Selecione uma sessão...</option>
-                {sessoesSemPacote.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {formatDataBrasilia(s.data_hora)} às {formatHoraBrasilia(s.data_hora)} • {s.modalidade || "Presencial"}
-                  </option>
-                ))}
-              </select>
+                onChange={setSessaoSelecionadaId}
+                placeholder="Selecione uma sessão..."
+                options={sessoesSemPacote.map((s) => ({
+                  value: String(s.id),
+                  label: `${formatDataBrasilia(s.data_hora)} às ${formatHoraBrasilia(s.data_hora)}`,
+                  badge: s.modalidade || "Presencial",
+                }))}
+              />
             </div>
 
             <div className="flex items-center justify-end gap-3 pt-3 border-t border-border">

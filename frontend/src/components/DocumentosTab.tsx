@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useRef } from "react";
+import { Select } from "@/components/Select";
 import {
   Plus,
   Award,
@@ -287,17 +288,11 @@ export function DocumentosTab({
           <div className="grid gap-4 sm:grid-cols-3">
             <div className="sm:col-span-1">
               <label className="block text-xs font-semibold text-fg mb-1">Tipo de Documento</label>
-              <select
+              <Select
                 value={tipo}
-                onChange={(e) => trocarTipo(e.target.value)}
-                className="w-full rounded-xl border border-border bg-background px-3 py-2 text-xs text-fg focus:outline-none focus:ring-1 focus:ring-accent"
-              >
-                {TIPOS.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.label}
-                  </option>
-                ))}
-              </select>
+                onChange={trocarTipo}
+                options={TIPOS.map((t) => ({ value: t.id, label: t.label }))}
+              />
             </div>
 
             <div className="sm:col-span-1">

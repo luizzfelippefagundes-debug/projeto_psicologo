@@ -4,6 +4,7 @@ import { useState, useEffect } from "react";
 import { Sparkles, Copy, Check, Printer, FileText, Bookmark, RefreshCw, Wand2 } from "lucide-react";
 import type { PlaudGravacaoPaciente } from "@/lib/api";
 import { formatDataHoraBrasilia } from "@/lib/format";
+import { Select } from "@/components/Select";
 
 const MODELO_PADRAO_CFP = `1. IDENTIFICAÇÃO
 Nome do(a) Paciente: {NOME_PACIENTE}
@@ -271,19 +272,22 @@ export function ModeloDeLaudoTab({
                 <label className="text-[11.5px] font-bold uppercase tracking-wider text-muted">
                   Gravações Plaud do Paciente
                 </label>
-                <select
-                  value={gravacaoSelecionada}
-                  onChange={(e) => selecionarGravacao(e.target.value)}
-                  className="mt-1 w-full rounded-xl border border-border bg-card px-3 py-2 text-[13px] font-medium outline-none focus:border-accent"
-                >
-                  {gravacoesPlaud.map((g, idx) => (
-                    <option key={g.id} value={g.id}>
-                      {idx === 0 ? "⭐ (Mais recente) " : ""}
-                      {g.titulo || "Gravação Plaud"} — {formatDataHoraBrasilia(g.gravado_em || g.recebido_em)}
-                    </option>
-                  ))}
-                  <option value="manual">✍️ Digitar / Colar texto livremente</option>
-                </select>
+                <div className="mt-1">
+                  <Select
+                    value={String(gravacaoSelecionada)}
+                    onChange={selecionarGravacao}
+                    options={[
+                      ...gravacoesPlaud.map((g, idx) => ({
+                        value: String(g.id),
+                        label: g.titulo || "Gravação Plaud",
+                        badge: idx === 0 ? "Mais recente" : undefined,
+                        desc: formatDataHoraBrasilia(g.gravado_em || g.recebido_em),
+                      })),
+                      { value: "manual", label: "Digitar / Colar texto livremente" },
+                    ]}
+                    className="flex min-h-10 w-full items-center justify-between gap-2 rounded-xl border border-border bg-card px-3 py-2 text-left text-[13px] font-medium text-fg outline-none transition-all duration-150 hover:border-muted/60 focus:border-accent-dark focus:ring-2 focus:ring-accent/20"
+                  />
+                </div>
               </div>
             )}
           </div>

@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { CheckCircle2, DollarSign, Percent, Tag, X } from "lucide-react";
 import { formatDataBrasilia, formatHoraBrasilia } from "@/lib/format";
+import { Select } from "@/components/Select";
 
 export type TipoAtendimentoResumo = {
   id: number;
@@ -272,25 +273,26 @@ export function ModalBaixaPagamento({
               <label className="mb-1 block text-[12px] font-bold text-fg">
                 Tipo de atendimento
               </label>
-              <select
-                value={tipoId ?? ""}
-                onChange={(e) => trocarTipo(e.target.value ? Number(e.target.value) : null)}
-                className="min-h-11 w-full rounded-xl border border-border bg-sidebar px-3 py-2 text-[13.5px] text-fg focus:border-accent focus:outline-none"
-              >
-                <option value="">Sem tipo definido</option>
-                {tipos
-                  .filter((t) => t.ativo || t.id === sessao.tipo_atendimento_id)
-                  .map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.nome}
-                      {t.cobranca === "sessao" && t.valor > 0
-                        ? ` — R$ ${t.valor.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}`
-                        : t.cobranca === "fechado"
-                          ? " — valor fechado"
-                          : ""}
-                    </option>
-                  ))}
-              </select>
+              <Select
+                value={tipoId ? String(tipoId) : ""}
+                onChange={(v) => trocarTipo(v ? Number(v) : null)}
+                placeholder="Sem tipo definido"
+                options={[
+                  { value: "", label: "Sem tipo definido" },
+                  ...tipos
+                    .filter((t) => t.ativo || t.id === sessao.tipo_atendimento_id)
+                    .map((t) => ({
+                      value: String(t.id),
+                      label: t.nome,
+                      badge:
+                        t.cobranca === "sessao" && t.valor > 0
+                          ? `R$ ${t.valor.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}`
+                          : t.cobranca === "fechado"
+                            ? "Valor fechado"
+                            : undefined,
+                    })),
+                ]}
+              />
               {tipoEscolhido?.cobranca === "fechado" && (
                 <p className="mt-1 text-[11.5px] text-amber-500">
                   Esse tipo é cobrado pelo processo inteiro. O valor abaixo é só a parcela que entra
@@ -319,17 +321,17 @@ export function ModalBaixaPagamento({
                 <label className="mb-1 block text-[12px] font-bold text-fg">
                   Forma de Pagamento
                 </label>
-                <select
+                <Select
                   value={formaPagamento}
-                  onChange={(e) => setFormaPagamento(e.target.value)}
-                  className="min-h-11 w-full rounded-xl border border-border bg-sidebar px-3 py-2 text-[13.5px] text-fg focus:border-accent focus:outline-none"
-                >
-                  <option value="Pix">Pix</option>
-                  <option value="Cartão de Crédito">Cartão de Crédito</option>
-                  <option value="Cartão de Débito">Cartão de Débito</option>
-                  <option value="Dinheiro">Dinheiro</option>
-                  <option value="Transferência Bancária">Transferência Bancária</option>
-                </select>
+                  onChange={setFormaPagamento}
+                  options={[
+                    { value: "Pix", label: "Pix" },
+                    { value: "Cartão de Crédito", label: "Cartão de Crédito" },
+                    { value: "Cartão de Débito", label: "Cartão de Débito" },
+                    { value: "Dinheiro", label: "Dinheiro" },
+                    { value: "Transferência Bancária", label: "Transferência Bancária" },
+                  ]}
+                />
               </div>
             </div>
 

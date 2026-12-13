@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { Select } from "@/components/Select";
 import {
   FileSignature,
   Plus,
@@ -332,16 +333,17 @@ export function ContratosTab({
               <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-1">
                   <label className="text-xs font-bold text-fg">Frequência</label>
-                  <select
+                  <Select
                     value={frequencia}
-                    onChange={(e) => setFrequencia(e.target.value)}
-                    className="w-full rounded-xl border border-border bg-card p-2 text-xs text-fg outline-none focus:border-accent"
-                  >
-                    <option value="semanal">Semanal</option>
-                    <option value="quinzenal">Quinzenal</option>
-                    <option value="duas vezes por semana">Duas vezes por semana</option>
-                    <option value="mensal">Mensal</option>
-                  </select>
+                    onChange={setFrequencia}
+                    options={[
+                      { value: "semanal", label: "Semanal" },
+                      { value: "quinzenal", label: "Quinzenal" },
+                      { value: "duas vezes por semana", label: "Duas vezes por semana" },
+                      { value: "mensal", label: "Mensal" },
+                    ]}
+                    className="flex min-h-9 w-full items-center justify-between gap-2 rounded-xl border border-border bg-card px-3 py-2 text-left text-xs text-fg outline-none transition-all duration-150 hover:border-muted/60 focus:border-accent-dark focus:ring-2 focus:ring-accent/20"
+                  />
                 </div>
 
                 <div className="space-y-1">

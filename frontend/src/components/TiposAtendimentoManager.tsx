@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { Check, Clock, Eye, EyeOff, Pencil, Plus, Tag, Trash2, X } from "lucide-react";
 import type { TipoAtendimento } from "@/lib/api";
+import { Select } from "@/components/Select";
 
 const API_URL = "/api";
 
@@ -148,16 +149,17 @@ export function TiposAtendimentoManager({ tipos }: { tipos: TipoAtendimento[] })
         </div>
         <div>
           <label className="mb-1 block text-[12px] font-bold">Como cobra</label>
-          <select
+          <Select
             value={rascunho.cobranca}
-            onChange={(e) =>
-              setRascunho({ ...rascunho, cobranca: e.target.value as "sessao" | "fechado" })
+            onChange={(v) =>
+              setRascunho({ ...rascunho, cobranca: v as "sessao" | "fechado" })
             }
-            className="min-h-11 w-full rounded-xl border border-border bg-card px-3 text-[14px] outline-none focus:border-accent"
-          >
-            <option value="sessao">Por sessão</option>
-            <option value="fechado">Valor fechado do processo</option>
-          </select>
+            options={[
+              { value: "sessao", label: "Por sessão", desc: "Cobra a cada encontro realizado" },
+              { value: "fechado", label: "Valor fechado do processo", desc: "Preço único pelo processo inteiro" },
+            ]}
+            className="flex min-h-11 w-full items-center justify-between gap-2 rounded-xl border border-border bg-card px-3.5 py-2 text-left text-[14px] text-fg outline-none transition-all duration-150 hover:border-muted/60 focus:border-accent-dark focus:ring-2 focus:ring-accent/20"
+          />
         </div>
       </div>
 

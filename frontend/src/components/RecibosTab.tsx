@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { Select } from "@/components/Select";
 import {
   Plus,
   Receipt,
@@ -262,16 +263,16 @@ export function RecibosTab({
               <label className="block text-xs font-semibold text-fg mb-1">
                 Forma de Pagamento *
               </label>
-              <select
+              <Select
                 value={formaPagamento}
-                onChange={(e) => setFormaPagamento(e.target.value)}
-                className="w-full rounded-xl border border-border bg-background px-3 py-2 text-xs text-fg focus:outline-none focus:ring-1 focus:ring-accent"
-              >
-                <option value="pix">Pix</option>
-                <option value="transferencia">Transferência Bancária (TED/DOC)</option>
-                <option value="cartao">Cartão de Crédito / Débito</option>
-                <option value="dinheiro">Dinheiro em Espécie</option>
-              </select>
+                onChange={setFormaPagamento}
+                options={[
+                  { value: "pix", label: "Pix" },
+                  { value: "transferencia", label: "Transferência Bancária (TED/DOC)" },
+                  { value: "cartao", label: "Cartão de Crédito / Débito" },
+                  { value: "dinheiro", label: "Dinheiro em Espécie" },
+                ]}
+              />
             </div>
           </div>
 

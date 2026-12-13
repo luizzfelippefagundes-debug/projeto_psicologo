@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { Select } from "@/components/Select";
 import {
   Cake,
   CalendarClock,
@@ -351,21 +352,24 @@ export function PacienteDetalhe({
               <label className="text-[12.5px] font-bold text-fg">
                 Tipo de atendimento mais usado por este paciente
               </label>
-              <select
+              <Select
                 value={tipoPadraoInput}
-                onChange={(e) => setTipoPadraoInput(e.target.value)}
-                className="min-h-11 w-full rounded-xl border border-border bg-sidebar px-3 py-2 text-[13.5px] text-fg outline-none focus:border-accent"
-              >
-                <option value="">Nenhum (escolho em cada sessão)</option>
-                {tiposAtendimento.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.nome}
-                    {t.cobranca === "sessao" && t.valor > 0
-                      ? ` — R$ ${t.valor.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}`
-                      : ""}
-                  </option>
-                ))}
-              </select>
+                onChange={setTipoPadraoInput}
+                placeholder="Nenhum (escolho em cada sessão)"
+                options={[
+                  { value: "", label: "Nenhum (escolho em cada sessão)" },
+                  ...tiposAtendimento.map((t) => ({
+                    value: String(t.id),
+                    label: t.nome,
+                    badge:
+                      t.cobranca === "sessao" && t.valor > 0
+                        ? `R$ ${t.valor.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}`
+                        : t.cobranca === "fechado"
+                          ? "Valor fechado"
+                          : undefined,
+                  })),
+                ]}
+              />
               <p className="text-[12px] text-muted">
                 Serve de sugestão ao agendar. O paciente pode usar qualquer tipo.
               </p>
