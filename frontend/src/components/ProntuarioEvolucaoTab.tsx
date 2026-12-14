@@ -16,6 +16,8 @@ import {
   X,
   Save,
   Mic,
+  NotebookPen,
+  Calendar,
 } from "lucide-react";
 import type { EvolucaoProntuario, PlaudGravacaoPaciente } from "@/lib/api";
 import { formatDataHoraBrasilia } from "@/lib/format";
@@ -92,10 +94,30 @@ export function ProntuarioEvolucaoTab({
 }) {
   const secaoRef = useRef<HTMLDivElement>(null);
   const [evolucoes, setEvolucoes] = useState<EvolucaoProntuario[]>(evolucoesIniciais);
+  const [modoRegistro, setModoRegistro] = useState<"livre" | "cfp">("livre");
   const [mostrandoForm, setMostrandoForm] = useState(false);
   const [salvando, setSalvando] = useState(false);
   const [expandidoId, setExpandidoId] = useState<number | null>(evolucoesIniciais[0]?.id ?? null);
   const [modeloSelecionado, setModeloSelecionado] = useState<string | null>(null);
+  const [dataRegistro, setDataRegistro] = useState<string>(
+    () => new Date().toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" })
+  );
+
+  useEffect(() => {
+    try {
+      const salvo = localStorage.getItem("nc_prontuario_modo");
+      if (salvo === "livre" || salvo === "cfp") {
+        setModoRegistro(salvo);
+      }
+    } catch {}
+  }, []);
+
+  function trocarModoRegistro(novoModo: "livre" | "cfp") {
+    setModoRegistro(novoModo);
+    try {
+      localStorage.setItem("nc_prontuario_modo", novoModo);
+    } catch {}
+  }
 
   // Estados IA & Plaud
   const [mostrandoIA, setMostrandoIA] = useState(false);
@@ -143,6 +165,7 @@ export function ProntuarioEvolucaoTab({
   }
 
   function aplicarModelo(tpl: TemplateCFP) {
+    trocarModoRegistro("cfp");
     setDemanda(tpl.demanda);
     setIntervencao(tpl.intervencao);
     setEvolucao(tpl.evolucao);
@@ -152,6 +175,7 @@ export function ProntuarioEvolucaoTab({
   }
 
   function limparFormulario() {
+    setDataRegistro(new Date().toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" }));
     setDemanda("");
     setIntervencao("");
     setEvolucao("");
@@ -290,6 +314,7 @@ export function ProntuarioEvolucaoTab({
       }
 
       const data = await res.json();
+      trocarModoRegistro("cfp");
       setDemanda(data.demanda || "");
       setIntervencao(data.intervencao || "");
       setEvolucao(data.evolucao || "");
@@ -306,24 +331,48 @@ export function ProntuarioEvolucaoTab({
 
   async function handleSalvar(e: React.FormEvent) {
     e.preventDefault();
-    if (!demanda || !intervencao || !evolucao) {
+    const ehLivre = modoRegistro === "livre";
+    const demandaLimpa = demanda.trim();
+
+    if (ehLivre) {
+      if (!demandaLimpa) {
+        alert("Escreva o registro da sessão antes de salvar.");
+        return;
+      }
+    } else if (!demandaLimpa || !intervencao.trim() || !evolucao.trim()) {
       alert("Demanda, Intervenção e Evolução são campos obrigatórios pelo CFP.");
       return;
     }
 
+    const dataFinal =
+      dataRegistro || new Date().toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" });
+
     setSalvando(true);
     try {
+      const payload = ehLivre
+        ? {
+            paciente_id: pacienteId,
+            data_registro: dataFinal,
+            demanda: demandaLimpa,
+            intervencao: "",
+            evolucao: "",
+            encaminhamentos: null,
+            notas_confidenciais: null,
+          }
+        : {
+            paciente_id: pacienteId,
+            data_registro: dataFinal,
+            demanda: demandaLimpa,
+            intervencao: intervencao.trim(),
+            evolucao: evolucao.trim(),
+            encaminhamentos: encaminhamentos || null,
+            notas_confidenciais: notasConfidenciais || null,
+          };
+
       const res = await fetch(`/api/pacientes/${pacienteId}/evolucoes`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          paciente_id: pacienteId,
-          demanda,
-          intervencao,
-          evolucao,
-          encaminhamentos: encaminhamentos || null,
-          notas_confidenciais: notasConfidenciais || null,
-        }),
+        body: JSON.stringify(payload),
       });
 
       if (!res.ok) throw new Error("Erro ao salvar evolução");
@@ -331,12 +380,12 @@ export function ProntuarioEvolucaoTab({
 
       const nova: EvolucaoProntuario = {
         id,
-        data_registro: new Date().toISOString().split("T")[0],
-        demanda,
-        intervencao,
-        evolucao,
-        encaminhamentos,
-        notas_confidenciais: notasConfidenciais,
+        data_registro: dataFinal,
+        demanda: payload.demanda,
+        intervencao: payload.intervencao,
+        evolucao: payload.evolucao,
+        encaminhamentos: payload.encaminhamentos,
+        notas_confidenciais: payload.notas_confidenciais,
         criado_em: new Date().toISOString(),
       };
 
@@ -606,43 +655,87 @@ export function ProntuarioEvolucaoTab({
         </div>
       )}
 
-      {/* Barra de Modelos Rápidos Clínicos */}
-      <div className="rounded-2xl border border-border bg-card/60 p-4 space-y-2.5">
-        <div className="flex items-center justify-between">
-          <span className="text-xs font-semibold text-fg flex items-center gap-1.5">
-            <Bookmark className="size-3.5 text-accent" />
-            Modelos de Evolução CFP:
-          </span>
-          <span className="text-[11px] text-muted">Clique para carregar a estrutura</span>
+      {/* Seletor de Modo: Bloco de Notas (Livre) vs Padrão CFP */}
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between rounded-2xl border border-border bg-card/70 px-4 py-3">
+        <div className="inline-flex w-fit items-center rounded-xl border border-border bg-sidebar p-1">
+          <button
+            type="button"
+            onClick={() => trocarModoRegistro("livre")}
+            className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition ${
+              modoRegistro === "livre"
+                ? "bg-accent text-white shadow-xs"
+                : "text-muted hover:text-fg"
+            }`}
+          >
+            <NotebookPen className="size-3.5" />
+            Bloco de Notas
+          </button>
+          <button
+            type="button"
+            onClick={() => trocarModoRegistro("cfp")}
+            className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition ${
+              modoRegistro === "cfp"
+                ? "bg-accent text-white shadow-xs"
+                : "text-muted hover:text-fg"
+            }`}
+          >
+            <FileText className="size-3.5" />
+            Padrão CFP (4 campos)
+          </button>
         </div>
 
-        <div className="flex flex-wrap gap-2">
-          {TEMPLATES_CFP.map((tpl) => (
-            <button
-              key={tpl.id}
-              type="button"
-              onClick={() => aplicarModelo(tpl)}
-              className={`flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition cursor-pointer ${
-                modeloSelecionado === tpl.id && mostrandoForm
-                  ? "border-accent bg-accent/10 text-accent font-semibold"
-                  : "border-border bg-background hover:bg-accent-soft hover:text-fg text-muted"
-              }`}
-            >
-              <span>{tpl.nome}</span>
-              {modeloSelecionado === tpl.id && mostrandoForm && <Check className="size-3 text-accent" />}
-            </button>
-          ))}
-        </div>
+        <span className="text-[11.5px] text-muted">
+          {modoRegistro === "livre"
+            ? "Apenas data da sessão e texto livre sobre o atendimento."
+            : "Estrutura completa com modelos prontos (Resolução CFP nº 01/2009)."}
+        </span>
       </div>
 
-      {/* FORMULÁRIO CFP */}
+      {/* Barra de Modelos Rápidos Clínicos (só no modo CFP) */}
+      {modoRegistro === "cfp" && (
+        <div className="rounded-2xl border border-border bg-card/60 p-4 space-y-2.5">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold text-fg flex items-center gap-1.5">
+              <Bookmark className="size-3.5 text-accent" />
+              Modelos de Evolução CFP:
+            </span>
+            <span className="text-[11px] text-muted">Clique para carregar a estrutura</span>
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            {TEMPLATES_CFP.map((tpl) => (
+              <button
+                key={tpl.id}
+                type="button"
+                onClick={() => aplicarModelo(tpl)}
+                className={`flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition cursor-pointer ${
+                  modeloSelecionado === tpl.id && mostrandoForm
+                    ? "border-accent bg-accent/10 text-accent font-semibold"
+                    : "border-border bg-background hover:bg-accent-soft hover:text-fg text-muted"
+                }`}
+              >
+                <span>{tpl.nome}</span>
+                {modeloSelecionado === tpl.id && mostrandoForm && <Check className="size-3 text-accent" />}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* FORMULÁRIO (BLOCO DE NOTAS OU CFP) */}
       {mostrandoForm && (
         <form onSubmit={handleSalvar} className="rounded-2xl border border-border bg-card p-5 space-y-4 shadow-sm animate-aparecer">
           <div className="flex items-center justify-between border-b border-border pb-3">
             <div className="flex items-center gap-2">
-              <FileText className="size-4 text-accent" />
-              <h4 className="text-sm font-bold text-fg">Registro de Atendimento</h4>
-              {modeloSelecionado && (
+              {modoRegistro === "livre" ? (
+                <NotebookPen className="size-4 text-accent" />
+              ) : (
+                <FileText className="size-4 text-accent" />
+              )}
+              <h4 className="text-sm font-bold text-fg">
+                {modoRegistro === "livre" ? "Registro da Sessão (Bloco de Notas)" : "Registro de Atendimento"}
+              </h4>
+              {modoRegistro === "cfp" && modeloSelecionado && (
                 <span className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
                   modeloSelecionado === "ia_plaud"
                     ? "bg-accent text-white shadow-sm"
@@ -673,6 +766,36 @@ export function ProntuarioEvolucaoTab({
             </div>
           </div>
 
+          {/* Data da sessão (disponível nos dois modos) */}
+          <div className="max-w-[220px]">
+            <label className="mb-1 flex items-center gap-1.5 text-xs font-semibold text-fg">
+              <Calendar className="size-3.5 text-accent" />
+              Data da sessão *
+            </label>
+            <input
+              type="date"
+              value={dataRegistro}
+              onChange={(e) => setDataRegistro(e.target.value)}
+              required
+              className="w-full rounded-xl border border-border bg-background px-3 py-2 text-xs font-semibold text-fg focus:outline-none focus:ring-1 focus:ring-accent"
+            />
+          </div>
+
+          {modoRegistro === "livre" ? (
+            <div>
+              <label className="block text-xs font-semibold text-fg mb-1.5">
+                Demanda / Anotações da sessão *
+              </label>
+              <textarea
+                rows={8}
+                value={demanda}
+                onChange={(e) => setDemanda(e.target.value)}
+                placeholder="Escreva livremente tudo o que foi falado e observado nesta sessão..."
+                className="w-full rounded-xl border border-border bg-background p-3.5 text-[13.5px] leading-relaxed text-fg focus:outline-none focus:ring-1 focus:ring-accent"
+                required
+              />
+            </div>
+          ) : (
           <div className="space-y-3">
             <div>
               <label className="block text-xs font-semibold text-fg mb-1">
@@ -743,6 +866,7 @@ export function ProntuarioEvolucaoTab({
               />
             </div>
           </div>
+          )}
 
           <div className="flex justify-end gap-2 pt-2">
             <button
@@ -776,7 +900,9 @@ export function ProntuarioEvolucaoTab({
         <div className="space-y-3">
           {evolucoes.map((item) => {
             const expandido = expandidoId === item.id;
-            const ehPlaudOriginal = !item.intervencao?.trim();
+            const ehNotaLivre = !item.intervencao?.trim() && !item.evolucao?.trim();
+            const ehPlaudOriginal = !item.intervencao?.trim() && Boolean(item.evolucao?.trim());
+            const textoBruto = ehNotaLivre ? item.demanda : item.evolucao;
             return (
               <div
                 key={item.id}
@@ -790,6 +916,12 @@ export function ProntuarioEvolucaoTab({
                     <span className="shrink-0 rounded-lg bg-accent/10 px-2.5 py-1 text-xs font-bold text-accent-dark">
                       {new Date(item.data_registro + "T12:00:00").toLocaleDateString("pt-BR")}
                     </span>
+                    {ehNotaLivre && (
+                      <span className="shrink-0 inline-flex items-center gap-1 rounded-md bg-sky-500/15 px-2 py-0.5 text-[10.5px] font-bold text-sky-700 dark:text-sky-300">
+                        <NotebookPen className="size-3" />
+                        Bloco de Notas
+                      </span>
+                    )}
                     {ehPlaudOriginal && (
                       <span className="shrink-0 inline-flex items-center gap-1 rounded-md bg-emerald-500/15 px-2 py-0.5 text-[10.5px] font-bold text-emerald-700 dark:text-emerald-400">
                         <Mic className="size-3" />
@@ -808,10 +940,10 @@ export function ProntuarioEvolucaoTab({
 
                 {expandido && (
                   <div className="p-5 pt-4 border-t border-border/60 space-y-3 text-xs animate-aparecer">
-                    {ehPlaudOriginal ? (
+                    {ehNotaLivre || ehPlaudOriginal ? (
                       <>
-                        <div className="rounded-xl border border-border bg-sidebar/60 p-4 text-[13px] leading-relaxed text-fg whitespace-pre-wrap">
-                          {item.evolucao}
+                        <div className="rounded-xl border border-border bg-sidebar/60 p-4 text-[13.5px] leading-relaxed text-fg whitespace-pre-wrap">
+                          {textoBruto}
                         </div>
 
                         <div className="flex justify-end pt-1">
@@ -819,8 +951,8 @@ export function ProntuarioEvolucaoTab({
                             type="button"
                             disabled={gerandoIA}
                             onClick={() => {
-                              setTextoIA(item.evolucao);
-                              handleGerarComIA(item.evolucao);
+                              setTextoIA(textoBruto);
+                              handleGerarComIA(textoBruto);
                             }}
                             className="inline-flex items-center gap-1.5 rounded-xl border border-border bg-sidebar px-3.5 py-2 text-xs font-semibold text-fg hover:bg-accent-soft transition cursor-pointer disabled:opacity-50"
                           >
@@ -832,7 +964,7 @@ export function ProntuarioEvolucaoTab({
                             ) : (
                               <>
                                 <Sparkles className="size-3.5 text-accent" />
-                                <span>Gerar também versão CFP com IA</span>
+                                <span>Estruturar no padrão CFP com IA</span>
                               </>
                             )}
                           </button>
