@@ -102,59 +102,59 @@ export function PortalPacienteRespiracao({ slug: _slug }: { slug: string }) {
           };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 sm:space-y-6">
       {/* Cabeçalho */}
       <div className="text-center">
-        <span className="inline-flex items-center gap-1.5 rounded-full bg-teal-500/10 px-3 py-1 text-[11.5px] font-semibold text-teal-700 dark:bg-teal-400/15 dark:text-teal-300">
+        <span className="inline-flex items-center gap-1.5 rounded-full bg-teal-500/10 px-3 py-1 text-[11px] font-semibold text-teal-700 dark:bg-teal-400/15 dark:text-teal-300 sm:text-[11.5px]">
           <Wind className="h-3.5 w-3.5" />
           Respiração Guiada 4-7-8
         </span>
-        <h1 className="mt-2.5 text-2xl font-bold tracking-tight text-slate-900 dark:text-white sm:text-3xl">
+        <h1 className="mt-2 text-xl font-bold tracking-tight text-slate-900 dark:text-white sm:mt-2.5 sm:text-3xl">
           Um momento para desacelerar
         </h1>
-        <p className="mx-auto mt-1.5 max-w-lg text-[13.5px] text-slate-500 dark:text-slate-400">
+        <p className="mx-auto mt-1 max-w-lg text-[13px] text-slate-500 dark:text-slate-400 sm:mt-1.5 sm:text-[13.5px]">
           Esta técnica acalma o sistema nervoso e reduz a sensação de aperto no peito em poucos ciclos.
         </p>
       </div>
 
       {/* Santuário de Respiração */}
-      <section className="relative overflow-hidden rounded-3xl bg-gradient-to-b from-[#0E3638] via-[#124345] to-[#0B292B] px-6 py-10 text-center text-white shadow-[0_14px_40px_rgba(14,54,56,0.22)] sm:py-14">
+      <section className="relative overflow-hidden rounded-3xl bg-gradient-to-b from-[#0E3638] via-[#124345] to-[#0B292B] px-5 py-8 text-center text-white shadow-[0_14px_40px_rgba(14,54,56,0.22)] sm:px-6 sm:py-14">
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute left-1/2 top-1/2 h-80 w-80 -translate-x-1/2 -translate-y-1/2 rounded-full bg-teal-400/10 blur-3xl"
+          className="pointer-events-none absolute left-1/2 top-1/2 h-72 w-72 -translate-x-1/2 -translate-y-1/2 rounded-full bg-teal-400/10 blur-3xl sm:h-80 sm:w-80"
         />
 
         {/* Orb respiratório */}
-        <div className="relative mx-auto flex h-60 w-60 items-center justify-center sm:h-64 sm:w-64">
+        <div className="relative mx-auto flex h-52 w-52 items-center justify-center sm:h-64 sm:w-64">
           <div
             className={`absolute inset-0 rounded-full bg-gradient-to-br ${estadoVisual.anel} transition-transform duration-[3500ms] ease-in-out ${estadoVisual.escala}`}
           />
           <div
-            className={`relative flex h-44 w-44 flex-col items-center justify-center rounded-full border-2 ${estadoVisual.borda} bg-[#0F3335]/80 backdrop-blur-md transition-transform duration-[3500ms] ease-in-out ${estadoVisual.escala}`}
+            className={`relative flex h-36 w-36 flex-col items-center justify-center rounded-full border-2 ${estadoVisual.borda} bg-[#0F3335]/80 backdrop-blur-md transition-transform duration-[3500ms] ease-in-out sm:h-44 sm:w-44 ${estadoVisual.escala}`}
           >
             <span
-              className="text-5xl font-bold tracking-tight text-white"
+              className="text-4xl font-bold tracking-tight text-white sm:text-5xl"
               style={{ fontVariantNumeric: "tabular-nums" }}
             >
               {ativo ? segundosRestantes : "4·7·8"}
             </span>
-            <span className="mt-1 text-[11px] font-semibold uppercase tracking-widest text-teal-200/80">
+            <span className="mt-1 text-[10.5px] font-semibold uppercase tracking-widest text-teal-200/80 sm:text-[11px]">
               {ativo ? "segundos" : "pronto"}
             </span>
           </div>
         </div>
 
-        <div className="relative mt-6 space-y-1.5">
-          <h2 className="text-xl font-bold tracking-tight text-white">{estadoVisual.titulo}</h2>
-          <p className="mx-auto max-w-sm text-[13.5px] text-teal-100/80">{estadoVisual.descricao}</p>
+        <div className="relative mt-5 space-y-1 sm:mt-6 sm:space-y-1.5">
+          <h2 className="text-lg font-bold tracking-tight text-white sm:text-xl">{estadoVisual.titulo}</h2>
+          <p className="mx-auto max-w-sm text-[13px] text-teal-100/80 sm:text-[13.5px]">{estadoVisual.descricao}</p>
         </div>
 
         {/* Controles */}
-        <div className="relative mt-7 flex flex-wrap items-center justify-center gap-3">
+        <div className="relative mt-6 flex flex-col items-center justify-center gap-2.5 sm:mt-7 sm:flex-row sm:gap-3">
           <button
             type="button"
             onClick={() => setAtivo((v) => !v)}
-            className="inline-flex cursor-pointer items-center gap-2 rounded-full bg-white px-7 py-3 text-[14px] font-bold text-[#0E3638] shadow-md transition hover:bg-teal-50 active:scale-[0.98]"
+            className="inline-flex min-h-[46px] w-full max-w-xs cursor-pointer select-none touch-manipulation items-center justify-center gap-2 rounded-full bg-white px-7 py-3 text-[14px] font-bold text-[#0E3638] shadow-md transition hover:bg-teal-50 active:scale-[0.98] sm:w-auto"
           >
             {ativo ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
             {ativo ? "Pausar" : "Iniciar respiração"}
@@ -164,7 +164,7 @@ export function PortalPacienteRespiracao({ slug: _slug }: { slug: string }) {
             <button
               type="button"
               onClick={reiniciar}
-              className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-white/25 bg-white/10 px-5 py-3 text-[13.5px] font-semibold text-white transition hover:bg-white/20"
+              className="inline-flex min-h-[44px] w-full max-w-xs cursor-pointer select-none touch-manipulation items-center justify-center gap-1.5 rounded-full border border-white/25 bg-white/10 px-5 py-3 text-[13.5px] font-semibold text-white transition hover:bg-white/20 active:scale-[0.98] sm:w-auto"
             >
               <RotateCcw className="h-4 w-4" />
               Reiniciar
@@ -180,8 +180,8 @@ export function PortalPacienteRespiracao({ slug: _slug }: { slug: string }) {
       </section>
 
       {/* Aterramento 5-4-3-2-1 + Apoio CVV */}
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-        <section className="rounded-3xl border border-black/[0.06] bg-white p-6 shadow-[0_2px_12px_rgba(15,23,42,0.03)] dark:border-white/[0.07] dark:bg-[#141B1F] lg:col-span-8">
+      <div className="grid grid-cols-1 gap-4 sm:gap-6 lg:grid-cols-12">
+        <section className="rounded-3xl border border-black/[0.06] bg-white p-4 shadow-[0_2px_12px_rgba(15,23,42,0.03)] dark:border-white/[0.07] dark:bg-[#141B1F] sm:p-6 lg:col-span-8">
           <div className="mb-4 flex items-center gap-2.5">
             <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-teal-500/10 text-teal-700 dark:bg-teal-400/15 dark:text-teal-300">
               <HeartHandshake className="h-4 w-4" />

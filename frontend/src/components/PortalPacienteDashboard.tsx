@@ -158,9 +158,9 @@ export function PortalPacienteDashboard({
   const base = `/agendar/${slug}`;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 sm:space-y-6">
       {/* Hero Acolhedor + Próxima Consulta integrada */}
-      <section className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#0F3D3E] via-[#134E4A] to-[#0D2E30] p-6 text-white shadow-[0_12px_36px_rgba(15,61,62,0.18)] sm:p-8">
+      <section className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#0F3D3E] via-[#134E4A] to-[#0D2E30] p-5 text-white shadow-[0_12px_36px_rgba(15,61,62,0.18)] sm:p-8">
         <div
           aria-hidden="true"
           className="pointer-events-none absolute -right-16 -top-16 h-56 w-56 rounded-full bg-emerald-300/15 blur-3xl"
@@ -264,9 +264,9 @@ export function PortalPacienteDashboard({
       </section>
 
       {/* Bento Principal: Check-in Emocional + Ferramentas de Cuidado */}
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+      <div className="grid grid-cols-1 gap-4 sm:gap-6 lg:grid-cols-12">
         {/* Esquerda: Check-in Emocional de Hoje */}
-        <section className="rounded-3xl border border-black/[0.06] bg-white p-6 shadow-[0_2px_12px_rgba(15,23,42,0.03)] dark:border-white/[0.07] dark:bg-[#141B1F] sm:p-7 lg:col-span-7">
+        <section className="rounded-3xl border border-black/[0.06] bg-white p-4 shadow-[0_2px_12px_rgba(15,23,42,0.03)] dark:border-white/[0.07] dark:bg-[#141B1F] sm:p-7 lg:col-span-7">
           <div className="mb-6 flex items-center justify-between gap-3">
             <div className="flex items-center gap-3">
               <span className="flex h-10 w-10 items-center justify-center rounded-2xl bg-teal-500/10 text-teal-700 dark:bg-teal-400/15 dark:text-teal-300">
@@ -325,7 +325,7 @@ export function PortalPacienteDashboard({
                 <label className="mb-2.5 block text-[12.5px] font-semibold text-slate-700 dark:text-slate-300">
                   Humor geral
                 </label>
-                <div className="grid grid-cols-5 gap-2">
+                <div className="grid grid-cols-5 gap-1.5 sm:gap-2">
                   {OPCOES_HUMOR.map((op) => {
                     const selecionado = humor === op.valor;
                     return (
@@ -333,14 +333,16 @@ export function PortalPacienteDashboard({
                         key={op.valor}
                         type="button"
                         onClick={() => setHumor(op.valor)}
-                        className={`flex cursor-pointer flex-col items-center justify-center gap-1.5 rounded-2xl border py-3 px-1 transition-all active:scale-[0.97] ${
+                        className={`flex min-h-[58px] cursor-pointer select-none touch-manipulation flex-col items-center justify-center gap-1 rounded-2xl border px-1 py-2.5 transition-all active:scale-[0.96] sm:gap-1.5 sm:py-3 ${
                           selecionado
                             ? `${op.ativo} shadow-xs`
                             : "border-black/[0.07] bg-slate-50/70 text-slate-500 hover:border-slate-300 hover:text-slate-800 dark:border-white/[0.07] dark:bg-white/[0.03] dark:text-slate-400 dark:hover:border-white/20"
                         }`}
                       >
-                        <op.Icon className="h-5 w-5" strokeWidth={selecionado ? 2.2 : 1.8} />
-                        <span className="text-[11px] font-semibold leading-none">{op.rotulo}</span>
+                        <op.Icon className="h-[18px] w-[18px] sm:h-5 sm:w-5" strokeWidth={selecionado ? 2.2 : 1.8} />
+                        <span className="max-w-full truncate text-[10px] font-semibold leading-none tracking-tight sm:text-[11px]">
+                          {op.rotulo}
+                        </span>
                       </button>
                     );
                   })}
@@ -407,7 +409,7 @@ export function PortalPacienteDashboard({
                   value={notas}
                   onChange={(e) => setNotas(e.target.value)}
                   placeholder="Quer anotar algum pensamento, gatilho ou conquista de hoje? (opcional)"
-                  className="w-full resize-none rounded-2xl border border-black/[0.08] bg-slate-50/60 px-4 py-3 text-[13.5px] text-slate-900 placeholder:text-slate-400 outline-none transition focus:border-teal-600 focus:bg-white dark:border-white/[0.08] dark:bg-white/[0.03] dark:text-white dark:placeholder:text-slate-500 dark:focus:border-teal-400 dark:focus:bg-[#182125]"
+                  className="w-full resize-none rounded-2xl border border-black/[0.08] bg-slate-50/60 px-4 py-3 text-[16px] text-slate-900 placeholder:text-slate-400 outline-none transition focus:border-teal-600 focus:bg-white dark:border-white/[0.08] dark:bg-white/[0.03] dark:text-white dark:placeholder:text-slate-500 dark:focus:border-teal-400 dark:focus:bg-[#182125] sm:text-[13.5px]"
                 />
               </div>
 

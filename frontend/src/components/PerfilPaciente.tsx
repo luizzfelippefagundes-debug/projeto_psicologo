@@ -91,9 +91,9 @@ export function PerfilPaciente({ slug }: { slug: string }) {
   );
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 sm:space-y-6">
       {/* Cabeçalho do Perfil */}
-      <section className="rounded-3xl border border-black/[0.06] bg-white p-6 shadow-[0_2px_12px_rgba(15,23,42,0.03)] dark:border-white/[0.07] dark:bg-[#141B1F] sm:p-7">
+      <section className="rounded-3xl border border-black/[0.06] bg-white p-4 shadow-[0_2px_12px_rgba(15,23,42,0.03)] dark:border-white/[0.07] dark:bg-[#141B1F] sm:p-7">
         <div className="flex flex-col justify-between gap-5 sm:flex-row sm:items-center">
           <div className="flex items-center gap-4">
             <span className="flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-teal-700 to-emerald-600 text-xl font-bold text-white shadow-sm">
@@ -125,18 +125,18 @@ export function PerfilPaciente({ slug }: { slug: string }) {
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="grid grid-cols-2 gap-2 sm:flex sm:items-center">
             <Link
               href={`/agendar/${slug}/contratos`}
-              className="inline-flex items-center gap-1.5 rounded-full border border-black/[0.08] bg-slate-50 px-4 py-2.5 text-[12.5px] font-semibold text-slate-700 transition hover:bg-slate-100 dark:border-white/[0.08] dark:bg-white/[0.04] dark:text-slate-200"
+              className="inline-flex min-h-[44px] select-none touch-manipulation items-center justify-center gap-1.5 rounded-full border border-black/[0.08] bg-slate-50 px-4 py-2.5 text-[12.5px] font-semibold text-slate-700 transition active:scale-[0.98] hover:bg-slate-100 dark:border-white/[0.08] dark:bg-white/[0.04] dark:text-slate-200"
             >
               <FileSignature className="h-3.5 w-3.5" />
               Contratos
-              <ChevronRight className="h-3.5 w-3.5 opacity-60" />
+              <ChevronRight className="hidden h-3.5 w-3.5 opacity-60 sm:inline" />
             </Link>
             <Link
               href={`/agendar/${slug}/novo`}
-              className="inline-flex items-center gap-1.5 rounded-full bg-teal-700 px-5 py-2.5 text-[12.5px] font-bold text-white shadow-sm transition hover:bg-teal-800 dark:bg-teal-500 dark:text-slate-950"
+              className="inline-flex min-h-[44px] select-none touch-manipulation items-center justify-center gap-1.5 rounded-full bg-teal-700 px-5 py-2.5 text-[12.5px] font-bold text-white shadow-sm transition active:scale-[0.98] hover:bg-teal-800 dark:bg-teal-500 dark:text-slate-950"
             >
               <CalendarClock className="h-4 w-4" />
               Nova sessão
@@ -176,9 +176,9 @@ export function PerfilPaciente({ slug }: { slug: string }) {
           <Loader2 className="h-5 w-5 animate-spin text-teal-600" />
         </div>
       ) : (
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+        <div className="grid grid-cols-1 gap-4 sm:gap-6 lg:grid-cols-12">
           {/* Próximas consultas */}
-          <section className="rounded-3xl border border-black/[0.06] bg-white p-6 shadow-[0_2px_12px_rgba(15,23,42,0.03)] dark:border-white/[0.07] dark:bg-[#141B1F] lg:col-span-6">
+          <section className="rounded-3xl border border-black/[0.06] bg-white p-4 shadow-[0_2px_12px_rgba(15,23,42,0.03)] dark:border-white/[0.07] dark:bg-[#141B1F] sm:p-6 lg:col-span-6">
             <h2 className="mb-4 flex items-center gap-2 text-[15.5px] font-bold text-slate-900 dark:text-white">
               <Calendar className="h-4 w-4 text-teal-700 dark:text-teal-400" />
               Próximas consultas
@@ -225,7 +225,7 @@ export function PerfilPaciente({ slug }: { slug: string }) {
                       </span>
                     </div>
 
-                    <div className="mt-3.5 flex items-center justify-end gap-2 border-t border-black/[0.05] pt-3 dark:border-white/[0.06]">
+                    <div className="mt-3.5 flex flex-wrap items-center justify-end gap-2 border-t border-black/[0.05] pt-3 dark:border-white/[0.06]">
                       {confirmandoCancelamentoId === s.id ? (
                         <>
                           <span className="mr-auto text-[12px] font-medium text-rose-600 dark:text-rose-400">
@@ -265,7 +265,7 @@ export function PerfilPaciente({ slug }: { slug: string }) {
           </section>
 
           {/* Histórico de sessões */}
-          <section className="rounded-3xl border border-black/[0.06] bg-white p-6 shadow-[0_2px_12px_rgba(15,23,42,0.03)] dark:border-white/[0.07] dark:bg-[#141B1F] lg:col-span-6">
+          <section className="rounded-3xl border border-black/[0.06] bg-white p-4 shadow-[0_2px_12px_rgba(15,23,42,0.03)] dark:border-white/[0.07] dark:bg-[#141B1F] sm:p-6 lg:col-span-6">
             <h2 className="mb-4 flex items-center gap-2 text-[15.5px] font-bold text-slate-900 dark:text-white">
               <Clock className="h-4 w-4 text-teal-700 dark:text-teal-400" />
               Histórico de atendimentos

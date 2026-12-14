@@ -66,7 +66,7 @@ export function PortalPacienteContratos({ slug }: { slug: string }) {
         </p>
       </div>
 
-      <section className="rounded-3xl border border-black/[0.06] bg-white p-6 shadow-[0_2px_12px_rgba(15,23,42,0.03)] dark:border-white/[0.07] dark:bg-[#141B1F] sm:p-7">
+      <section className="rounded-3xl border border-black/[0.06] bg-white p-4 shadow-[0_2px_12px_rgba(15,23,42,0.03)] dark:border-white/[0.07] dark:bg-[#141B1F] sm:p-7">
         <div className="mb-5 flex items-center justify-between">
           <h2 className="flex items-center gap-2 text-[15.5px] font-bold text-slate-900 dark:text-white">
             <FileText className="h-4 w-4 text-teal-700 dark:text-teal-400" />
@@ -126,7 +126,7 @@ export function PortalPacienteContratos({ slug }: { slug: string }) {
                 <Link
                   href={`/contrato/${c.token_assinatura}`}
                   target="_blank"
-                  className={`inline-flex shrink-0 items-center justify-center gap-1.5 rounded-full px-5 py-2.5 text-[13px] font-bold transition ${
+                  className={`inline-flex min-h-[44px] w-full shrink-0 select-none touch-manipulation items-center justify-center gap-1.5 rounded-full px-5 py-2.5 text-[13px] font-bold transition active:scale-[0.98] sm:w-auto ${
                     c.assinado
                       ? "border border-black/[0.08] bg-white text-slate-700 hover:bg-slate-50 dark:border-white/[0.1] dark:bg-[#1C2529] dark:text-slate-200"
                       : "bg-teal-700 text-white shadow-sm hover:bg-teal-800 dark:bg-teal-500 dark:text-slate-950"

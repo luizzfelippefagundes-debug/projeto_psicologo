@@ -183,9 +183,9 @@ export function PortalPacienteDiario({ slug }: { slug: string }) {
         </span>
       </div>
 
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+      <div className="grid grid-cols-1 gap-4 sm:gap-6 lg:grid-cols-12">
         {/* Novo registro */}
-        <section className="rounded-3xl border border-black/[0.06] bg-white p-6 shadow-[0_2px_12px_rgba(15,23,42,0.03)] dark:border-white/[0.07] dark:bg-[#141B1F] sm:p-7 lg:col-span-6">
+        <section className="rounded-3xl border border-black/[0.06] bg-white p-4 shadow-[0_2px_12px_rgba(15,23,42,0.03)] dark:border-white/[0.07] dark:bg-[#141B1F] sm:p-7 lg:col-span-6">
           <h2 className="mb-5 text-[16px] font-bold text-slate-900 dark:text-white">
             Novo registro
           </h2>
@@ -215,7 +215,7 @@ export function PortalPacienteDiario({ slug }: { slug: string }) {
                 <label className="mb-2.5 block text-[12.5px] font-semibold text-slate-700 dark:text-slate-300">
                   Como está seu humor?
                 </label>
-                <div className="grid grid-cols-5 gap-2">
+                <div className="grid grid-cols-5 gap-1.5 sm:gap-2">
                   {OPCOES_HUMOR.map((op) => {
                     const selecionado = humor === op.valor;
                     return (
@@ -223,14 +223,16 @@ export function PortalPacienteDiario({ slug }: { slug: string }) {
                         key={op.valor}
                         type="button"
                         onClick={() => setHumor(op.valor)}
-                        className={`flex cursor-pointer flex-col items-center justify-center gap-1.5 rounded-2xl border py-3 px-1 transition-all ${
+                        className={`flex min-h-[58px] cursor-pointer select-none touch-manipulation flex-col items-center justify-center gap-1 rounded-2xl border px-1 py-2.5 transition-all active:scale-[0.96] sm:gap-1.5 sm:py-3 ${
                           selecionado
                             ? `${op.ativo} shadow-xs`
                             : "border-black/[0.07] bg-slate-50/70 text-slate-500 hover:border-slate-300 dark:border-white/[0.07] dark:bg-white/[0.03] dark:text-slate-400"
                         }`}
                       >
-                        <op.Icon className="h-5 w-5" strokeWidth={selecionado ? 2.2 : 1.8} />
-                        <span className="text-[11px] font-semibold leading-none">{op.rotulo}</span>
+                        <op.Icon className="h-[18px] w-[18px] sm:h-5 sm:w-5" strokeWidth={selecionado ? 2.2 : 1.8} />
+                        <span className="max-w-full truncate text-[10px] font-semibold leading-none tracking-tight sm:text-[11px]">
+                          {op.rotulo}
+                        </span>
                       </button>
                     );
                   })}
@@ -304,7 +306,7 @@ export function PortalPacienteDiario({ slug }: { slug: string }) {
                   value={notas}
                   onChange={(e) => setNotas(e.target.value)}
                   placeholder="O que aconteceu hoje que influenciou seu humor ou pensamentos?"
-                  className="w-full resize-none rounded-2xl border border-black/[0.08] bg-slate-50/60 px-4 py-3 text-[13.5px] text-slate-900 placeholder:text-slate-400 outline-none transition focus:border-teal-600 focus:bg-white dark:border-white/[0.08] dark:bg-white/[0.03] dark:text-white dark:placeholder:text-slate-500 dark:focus:border-teal-400"
+                  className="w-full resize-none rounded-2xl border border-black/[0.08] bg-slate-50/60 px-4 py-3 text-[16px] text-slate-900 placeholder:text-slate-400 outline-none transition focus:border-teal-600 focus:bg-white dark:border-white/[0.08] dark:bg-white/[0.03] dark:text-white dark:placeholder:text-slate-500 dark:focus:border-teal-400 sm:text-[13.5px]"
                 />
               </div>
 
@@ -327,7 +329,7 @@ export function PortalPacienteDiario({ slug }: { slug: string }) {
         </section>
 
         {/* Histórico recente */}
-        <section className="rounded-3xl border border-black/[0.06] bg-white p-6 shadow-[0_2px_12px_rgba(15,23,42,0.03)] dark:border-white/[0.07] dark:bg-[#141B1F] sm:p-7 lg:col-span-6">
+        <section className="rounded-3xl border border-black/[0.06] bg-white p-4 shadow-[0_2px_12px_rgba(15,23,42,0.03)] dark:border-white/[0.07] dark:bg-[#141B1F] sm:p-7 lg:col-span-6">
           <div className="mb-5 flex items-center justify-between">
             <h2 className="text-[16px] font-bold text-slate-900 dark:text-white">
               Linha do tempo

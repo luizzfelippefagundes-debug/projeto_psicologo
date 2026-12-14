@@ -21,13 +21,13 @@ import { AgendarDataPicker } from "@/components/AgendarDataPicker";
 import { formatDiaMesCurto, formatDiaSemanaCurto, getTodayISO } from "@/lib/format";
 
 const PASSOS = [
-  { num: 1, label: "Atendimento" },
-  { num: 2, label: "Data e horário" },
-  { num: 3, label: "Confirmar" },
+  { num: 1, label: "Atendimento", curto: "Serviço" },
+  { num: 2, label: "Data e horário", curto: "Horário" },
+  { num: 3, label: "Confirmar", curto: "Confirmar" },
 ];
 
 const INPUT_CLASSE =
-  "w-full rounded-2xl border border-black/[0.08] bg-slate-50/70 px-4 py-3 text-[14px] text-slate-900 placeholder:text-slate-400 outline-none transition focus:border-teal-600 focus:bg-white dark:border-white/[0.08] dark:bg-white/[0.03] dark:text-white dark:placeholder:text-slate-500 dark:focus:border-teal-400 dark:focus:bg-[#182125]";
+  "w-full min-h-[46px] rounded-2xl border border-black/[0.08] bg-slate-50/70 px-4 py-3 text-[16px] text-slate-900 placeholder:text-slate-400 outline-none transition focus:border-teal-600 focus:bg-white dark:border-white/[0.08] dark:bg-white/[0.03] dark:text-white dark:placeholder:text-slate-500 dark:focus:border-teal-400 dark:focus:bg-[#182125] sm:text-[14px]";
 
 export function AgendamentoWizard({
   slug,
@@ -182,14 +182,14 @@ export function AgendamentoWizard({
       </div>
 
       {/* Indicador de passos */}
-      <div className="grid grid-cols-3 gap-2 rounded-2xl border border-black/[0.06] bg-white p-1.5 dark:border-white/[0.07] dark:bg-[#141B1F]">
+      <div className="grid grid-cols-3 gap-1.5 rounded-2xl border border-black/[0.06] bg-white p-1.5 dark:border-white/[0.07] dark:bg-[#141B1F] sm:gap-2">
         {PASSOS.map((p) => {
           const concluido = passo > p.num;
           const ativo = passo === p.num;
           return (
             <div
               key={p.num}
-              className={`flex items-center justify-center gap-2 rounded-xl py-2 px-2 text-[12px] font-semibold transition-all ${
+              className={`flex select-none items-center justify-center gap-1.5 rounded-xl px-1.5 py-2 text-[11.5px] font-semibold transition-all sm:gap-2 sm:px-2 sm:text-[12px] ${
                 ativo
                   ? "bg-teal-700 text-white shadow-xs dark:bg-teal-500 dark:text-slate-950"
                   : concluido
@@ -208,14 +208,15 @@ export function AgendamentoWizard({
               >
                 {concluido ? <Check className="h-3 w-3" strokeWidth={3} /> : p.num}
               </span>
-              <span className="truncate">{p.label}</span>
+              <span className="sm:hidden">{p.curto}</span>
+              <span className="hidden truncate sm:inline">{p.label}</span>
             </div>
           );
         })}
       </div>
 
       {/* Card principal do passo */}
-      <div className="rounded-3xl border border-black/[0.06] bg-white p-6 shadow-[0_2px_12px_rgba(15,23,42,0.03)] dark:border-white/[0.07] dark:bg-[#141B1F] sm:p-7">
+      <div className="rounded-3xl border border-black/[0.06] bg-white p-4 shadow-[0_2px_12px_rgba(15,23,42,0.03)] dark:border-white/[0.07] dark:bg-[#141B1F] sm:p-7">
         {passo === 1 && (
           <div className="space-y-6">
             {/* Local de atendimento */}
