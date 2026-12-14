@@ -49,16 +49,22 @@ export default async function DashboardPage() {
           <div className="text-[13px] font-semibold text-muted">Consultas hoje</div>
           <div className="mt-2 text-[26px] font-extrabold">{stats.consultas_hoje}</div>
         </div>
-        <div className="rounded-2xl border border-border bg-card p-5 shadow-[0_8px_24px_var(--color-shadow)]">
+        <Link
+          href="/pacientes?status=ativo"
+          className="rounded-2xl border border-border bg-card p-5 shadow-[0_8px_24px_var(--color-shadow)] transition hover:border-emerald-500/40"
+        >
           <div className="text-[13px] font-semibold text-muted">Pacientes ativos</div>
           <div className="mt-2 text-[26px] font-extrabold">{stats.pacientes_ativos}</div>
-        </div>
-        <div className="rounded-2xl border border-border bg-card p-5 shadow-[0_8px_24px_var(--color-shadow)]">
+        </Link>
+        <Link
+          href="/pacientes?status=inativo"
+          className="rounded-2xl border border-border bg-card p-5 shadow-[0_8px_24px_var(--color-shadow)] transition hover:border-amber-500/40"
+        >
           <div className="text-[13px] font-semibold text-muted">Pacientes inativos</div>
-          <div className="mt-2 text-[26px] font-extrabold text-muted">
+          <div className="mt-2 text-[26px] font-extrabold text-amber-600 dark:text-amber-400">
             {stats.pacientes_inativos ?? 0}
           </div>
-        </div>
+        </Link>
         <div className="rounded-2xl border border-border bg-card p-5 shadow-[0_8px_24px_var(--color-shadow)]">
           <div className="text-[13px] font-semibold text-muted">Novos pacientes (30 dias)</div>
           <div className="mt-2 text-[26px] font-extrabold">{stats.novos_pacientes_30d}</div>

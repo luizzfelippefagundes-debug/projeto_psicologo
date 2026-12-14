@@ -16,6 +16,7 @@ import {
   Upload,
   UserCheck2,
   Users,
+  UserX,
   X,
 } from "lucide-react";
 
@@ -339,6 +340,14 @@ function PacientesCard({
   const [pagina, setPagina] = useState(1);
   const POR_PAGINA = 40;
 
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const s = params.get("status");
+    if (s === "ativo" || s === "inativo") {
+      setStatusFiltro(s);
+    }
+  }, []);
+
   const origensDisponiveis = Array.from(
     new Set(pacientes.map((p) => (p.origem_pasta || "").trim()).filter(Boolean))
   ).sort((a, b) => a.localeCompare(b, "pt-BR"));
@@ -405,80 +414,99 @@ function PacientesCard({
   return (
     <div className="space-y-5">
       {/* Faixa de KPIs clicáveis (Cockpit Executivo) */}
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
         <button
           type="button"
           onClick={() => {
             limparFiltros();
           }}
-          className={`flex items-center justify-between rounded-2xl border p-4 text-left transition-all hover:-translate-y-0.5 ${
+          className={`flex cursor-pointer items-center justify-between rounded-2xl border p-4 text-left transition-all hover:-translate-y-0.5 ${
             !temFiltroAtivo
               ? "border-fg/25 bg-card shadow-[0_6px_20px_var(--color-shadow)]"
               : "border-border bg-card/80 hover:border-fg/20"
           }`}
         >
           <div>
-            <div className="text-[11.5px] font-bold uppercase tracking-wider text-muted">
+            <div className="text-[11px] font-bold uppercase tracking-wider text-muted">
               Total cadastrados
             </div>
             <div className="mt-1 text-2xl font-extrabold tabular-nums text-fg">
               {pacientes.length}
             </div>
           </div>
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-accent-soft text-accent-dark">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent-dark">
             <Users className="h-5 w-5" />
           </div>
         </button>
 
         <button
           type="button"
-          onClick={() =>
-            setStatusFiltro((s) => (s === "todos" ? "ativo" : s === "ativo" ? "inativo" : "todos"))
-          }
-          className={`flex items-center justify-between rounded-2xl border p-4 text-left transition-all hover:-translate-y-0.5 ${
-            statusFiltro !== "todos"
-              ? "border-emerald-500/40 bg-emerald-500/5 shadow-[0_6px_20px_var(--color-shadow)]"
-              : "border-border bg-card/80 hover:border-fg/20"
+          onClick={() => setStatusFiltro((s) => (s === "ativo" ? "todos" : "ativo"))}
+          className={`flex cursor-pointer items-center justify-between rounded-2xl border p-4 text-left transition-all hover:-translate-y-0.5 ${
+            statusFiltro === "ativo"
+              ? "border-emerald-500/50 bg-emerald-500/8 shadow-[0_6px_20px_var(--color-shadow)]"
+              : "border-border bg-card/80 hover:border-emerald-500/35"
           }`}
         >
           <div>
-            <div className="text-[11.5px] font-bold uppercase tracking-wider text-muted">
-              Ativos / Inativos
+            <div className="text-[11px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
+              Ativos
             </div>
-            <div className="mt-1 flex items-baseline gap-2">
-              <span className="text-2xl font-extrabold tabular-nums text-fg">{totalAtivos}</span>
-              <span className="text-xs font-bold text-muted">/ {totalInativos} inativos</span>
+            <div className="mt-1 text-2xl font-extrabold tabular-nums text-fg">
+              {totalAtivos}
             </div>
           </div>
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-500/12 text-emerald-600 dark:text-emerald-400">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-500/12 text-emerald-600 dark:text-emerald-400">
             <UserCheck2 className="h-5 w-5" />
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setStatusFiltro((s) => (s === "inativo" ? "todos" : "inativo"))}
+          className={`flex cursor-pointer items-center justify-between rounded-2xl border p-4 text-left transition-all hover:-translate-y-0.5 ${
+            statusFiltro === "inativo"
+              ? "border-amber-500/50 bg-amber-500/10 shadow-[0_6px_20px_var(--color-shadow)]"
+              : "border-border bg-card/80 hover:border-amber-500/35"
+          }`}
+        >
+          <div>
+            <div className="text-[11px] font-bold uppercase tracking-wider text-amber-700 dark:text-amber-400">
+              Inativos
+            </div>
+            <div className="mt-1 text-2xl font-extrabold tabular-nums text-fg">
+              {totalInativos}
+            </div>
+          </div>
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-500/12 text-amber-600 dark:text-amber-400">
+            <UserX className="h-5 w-5" />
           </div>
         </button>
 
         <div className="flex items-center justify-between rounded-2xl border border-border bg-card/80 p-4">
           <div>
-            <div className="text-[11.5px] font-bold uppercase tracking-wider text-muted">
-              Com sessão agendada
+            <div className="text-[11px] font-bold uppercase tracking-wider text-muted">
+              Com sessão
             </div>
             <div className="mt-1 text-2xl font-extrabold tabular-nums text-fg">
               {totalComSessao}
             </div>
           </div>
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-sky-500/12 text-sky-600 dark:text-sky-400">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-sky-500/12 text-sky-600 dark:text-sky-400">
             <CalendarCheck2 className="h-5 w-5" />
           </div>
         </div>
 
-        <div className="flex items-center justify-between rounded-2xl border border-border bg-card/80 p-4">
+        <div className="col-span-2 flex items-center justify-between rounded-2xl border border-border bg-card/80 p-4 sm:col-span-1">
           <div>
-            <div className="text-[11.5px] font-bold uppercase tracking-wider text-muted">
+            <div className="text-[11px] font-bold uppercase tracking-wider text-muted">
               Pastas / Convênios
             </div>
             <div className="mt-1 text-2xl font-extrabold tabular-nums text-fg">
               {totalPastas}
             </div>
           </div>
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-violet-500/12 text-violet-600 dark:text-violet-400">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-violet-500/12 text-violet-600 dark:text-violet-400">
             <FolderKanban className="h-5 w-5" />
           </div>
         </div>
@@ -486,13 +514,53 @@ function PacientesCard({
 
       <div className="rounded-2xl border border-border bg-card shadow-[0_8px_24px_var(--color-shadow)]">
       <div className="flex flex-col gap-4 border-b border-border p-5 sm:p-6">
-        {/* Linha principal: Título + Busca + Botão Filtros */}
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-center gap-2.5">
-            <h2 className="text-[16px] font-bold text-fg">Todos os pacientes</h2>
-            <span className="rounded-full bg-accent-soft px-2.5 py-0.5 text-[12px] font-bold text-accent-dark">
-              {temFiltroAtivo ? `${filtrados.length} de ${pacientes.length}` : pacientes.length}
-            </span>
+        {/* Linha principal: Título + Abas rápidas de Status + Busca + Botão Filtros */}
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="flex items-center gap-2">
+              <h2 className="text-[16px] font-bold text-fg">
+                {statusFiltro === "ativo"
+                  ? "Pacientes ativos"
+                  : statusFiltro === "inativo"
+                    ? "Pacientes inativos"
+                    : "Todos os pacientes"}
+              </h2>
+              <span className="rounded-full bg-accent-soft px-2.5 py-0.5 text-[12px] font-bold text-accent-dark">
+                {temFiltroAtivo ? `${filtrados.length} de ${pacientes.length}` : pacientes.length}
+              </span>
+            </div>
+
+            {/* Abas rápidas clicáveis: Todos / Ativos / Inativos */}
+            <div className="inline-flex items-center rounded-xl border border-border bg-sidebar/70 p-1">
+              {(
+                [
+                  { id: "todos", label: "Todos", qtd: pacientes.length },
+                  { id: "ativo", label: "Ativos", qtd: totalAtivos },
+                  { id: "inativo", label: "Inativos", qtd: totalInativos },
+                ] as const
+              ).map((aba) => {
+                const ativa = statusFiltro === aba.id;
+                return (
+                  <button
+                    key={aba.id}
+                    type="button"
+                    onClick={() => setStatusFiltro(aba.id)}
+                    className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1 text-[12px] font-bold transition ${
+                      ativa
+                        ? aba.id === "inativo"
+                          ? "bg-amber-500/15 text-amber-700 shadow-2xs dark:text-amber-300"
+                          : aba.id === "ativo"
+                            ? "bg-emerald-500/15 text-emerald-700 shadow-2xs dark:text-emerald-300"
+                            : "bg-card text-fg shadow-2xs"
+                        : "text-muted hover:text-fg"
+                    }`}
+                  >
+                    <span>{aba.label}</span>
+                    <span className="text-[11px] opacity-75">{aba.qtd}</span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
           <div className="flex items-center gap-2">
