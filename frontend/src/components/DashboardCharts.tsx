@@ -33,10 +33,12 @@ function ColumnChart({
   data,
   colorVar,
   formatTip,
+  showAllLabels = false,
 }: {
   data: BarDatum[];
   colorVar: string;
   formatTip?: (d: BarDatum) => string;
+  showAllLabels?: boolean;
 }) {
   const [hovered, setHovered] = useState<number | null>(null);
   const maxValue = Math.max(...data.map((d) => d.value), 0);
@@ -88,11 +90,15 @@ function ColumnChart({
                     {formatTip ? formatTip(d) : `${d.label}: ${d.value}`}
                   </div>
                 )}
-                {/* Clássico: número só na maior barra. Tema landing: em todas (ver .rotulo-barra-extra). */}
+                {/* Clássico: número só na maior barra (ou em todas se showAllLabels). Tema landing: em todas (ver .rotulo-barra-extra). */}
                 {d.value > 0 && (
                   <span
                     className={`absolute left-1/2 -translate-x-1/2 whitespace-nowrap text-[11.5px] font-bold ${
-                      isMax ? "text-fg" : "rotulo-barra-extra text-muted"
+                      isMax
+                        ? "text-fg"
+                        : showAllLabels
+                          ? "text-muted"
+                          : "rotulo-barra-extra text-muted"
                     }`}
                     style={{ bottom: barPx + 4 }}
                   >
@@ -272,14 +278,20 @@ export function DashboardCharts({ analytics: inicial }: { analytics: DashboardAn
         }`}
       >
         <div className="rounded-2xl border border-border bg-card p-6 shadow-[0_8px_24px_var(--color-shadow)]">
-          <h2 className="mb-4 text-[16px] font-bold">Sessões por dia da semana</h2>
+          <div className="mb-4 flex items-center justify-between gap-2">
+            <h2 className="text-[16px] font-bold">Pacientes por dia da semana</h2>
+            <span className="rounded-full bg-border/60 px-2.5 py-0.5 text-[11px] font-semibold text-muted">
+              Esta semana
+            </span>
+          </div>
           {semSessoes ? (
-            <p className="text-[13.5px] text-muted">Nenhuma sessão registrada em {periodoLabel}.</p>
+            <p className="text-[13.5px] text-muted">Nenhum paciente agendado nesta semana.</p>
           ) : (
             <ColumnChart
               data={porDiaSemana}
               colorVar="--chart-blue"
-              formatTip={(d) => `${d.label}: ${d.value} ${d.value === 1 ? "sessão" : "sessões"}`}
+              showAllLabels
+              formatTip={(d) => `${d.label}: ${d.value} ${d.value === 1 ? "paciente" : "pacientes"}`}
             />
           )}
         </div>

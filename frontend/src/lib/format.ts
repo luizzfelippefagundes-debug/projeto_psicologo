@@ -129,6 +129,7 @@ export type SessaoHistorico = {
 export type DashboardStats = {
   consultas_hoje: number;
   pacientes_ativos: number;
+  pacientes_inativos?: number;
   novos_pacientes_30d: number;
   sessoes_mes: number;
 };

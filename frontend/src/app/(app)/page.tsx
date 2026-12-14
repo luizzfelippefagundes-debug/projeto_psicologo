@@ -44,7 +44,7 @@ export default async function DashboardPage() {
         <LinkAgendamentoCopiar slug={profissional.slug} />
       </div>
 
-      <div className="mb-7 grid grid-cols-2 gap-4 lg:grid-cols-4">
+      <div className="mb-7 grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
         <div className="rounded-2xl border border-border bg-card p-5 shadow-[0_8px_24px_var(--color-shadow)]">
           <div className="text-[13px] font-semibold text-muted">Consultas hoje</div>
           <div className="mt-2 text-[26px] font-extrabold">{stats.consultas_hoje}</div>
@@ -52,6 +52,12 @@ export default async function DashboardPage() {
         <div className="rounded-2xl border border-border bg-card p-5 shadow-[0_8px_24px_var(--color-shadow)]">
           <div className="text-[13px] font-semibold text-muted">Pacientes ativos</div>
           <div className="mt-2 text-[26px] font-extrabold">{stats.pacientes_ativos}</div>
+        </div>
+        <div className="rounded-2xl border border-border bg-card p-5 shadow-[0_8px_24px_var(--color-shadow)]">
+          <div className="text-[13px] font-semibold text-muted">Pacientes inativos</div>
+          <div className="mt-2 text-[26px] font-extrabold text-muted">
+            {stats.pacientes_inativos ?? 0}
+          </div>
         </div>
         <div className="rounded-2xl border border-border bg-card p-5 shadow-[0_8px_24px_var(--color-shadow)]">
           <div className="text-[13px] font-semibold text-muted">Novos pacientes (30 dias)</div>

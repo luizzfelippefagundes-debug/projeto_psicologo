@@ -3263,6 +3263,10 @@ async def dashboard_stats(profissional_id: int = Depends(auth.get_current_profis
             "SELECT count(*) FROM pacientes WHERE profissional_id = $1 AND status = 'ativo'",
             profissional_id,
         )
+        pacientes_inativos = await conn.fetchval(
+            "SELECT count(*) FROM pacientes WHERE profissional_id = $1 AND status = 'inativo'",
+            profissional_id,
+        )
         novos_pacientes_30d = await conn.fetchval(
             """
             SELECT count(*) FROM pacientes
@@ -3283,6 +3287,7 @@ async def dashboard_stats(profissional_id: int = Depends(auth.get_current_profis
     return {
         "consultas_hoje": consultas_hoje,
         "pacientes_ativos": pacientes_ativos,
+        "pacientes_inativos": pacientes_inativos,
         "novos_pacientes_30d": novos_pacientes_30d,
         "sessoes_mes": sessoes_mes,
     }
@@ -3311,18 +3316,25 @@ async def dashboard_analytics(
 
         por_dia_semana = await conn.fetch(
             """
-            SELECT dia.dia_semana, COALESCE(count(s.id), 0) AS total
+            WITH semana AS (
+                SELECT (
+                    date_trunc('day', now() AT TIME ZONE 'America/Sao_Paulo')
+                    - (EXTRACT(DOW FROM now() AT TIME ZONE 'America/Sao_Paulo')::int * interval '1 day')
+                ) AS inicio_local
+            )
+            SELECT dia.dia_semana, COALESCE(count(DISTINCT s.paciente_id), 0) AS total
             FROM generate_series(0, 6) AS dia(dia_semana)
+            CROSS JOIN semana
             LEFT JOIN sessoes s
                 ON EXTRACT(DOW FROM s.data_hora AT TIME ZONE 'America/Sao_Paulo') = dia.dia_semana
                 AND s.profissional_id = $1
                 AND s.status NOT IN ('cancelada', 'reservado')
-                AND s.data_hora >= $2
+                AND (s.data_hora AT TIME ZONE 'America/Sao_Paulo') >= semana.inicio_local
+                AND (s.data_hora AT TIME ZONE 'America/Sao_Paulo') < semana.inicio_local + interval '7 days'
             GROUP BY dia.dia_semana
             ORDER BY dia.dia_semana
             """,
             profissional_id,
-            cutoff,
         )
         por_modalidade = await conn.fetch(
             """
