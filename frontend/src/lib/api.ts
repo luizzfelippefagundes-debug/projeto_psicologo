@@ -40,7 +40,7 @@ async function apiFetch<T>(path: string): Promise<T> {
     redirect("/entrar");
   }
   if (res.status === 403) {
-    redirect("/sem-acesso");
+    redirect("/onboarding");
   }
   if (!res.ok) {
     throw new Error(`Falha ao buscar ${path}: HTTP ${res.status}`);
