@@ -14,9 +14,6 @@ import {
 
 const DIAS_SEMANA = ["D", "S", "T", "Q", "Q", "S", "S"];
 
-// Pill de data persistente, igual ao padrão do projeto da barbearia: mostra a data
-// escolhida e abre um calendário pra trocar — sem navegação de página, controlado
-// por props (o pai é quem guarda o estado da data e refaz a busca de horários).
 export function AgendarDataPicker({
   dataSelecionada,
   onSelect,
@@ -44,45 +41,57 @@ export function AgendarDataPicker({
       <button
         type="button"
         onClick={abrir}
-        className="mb-5 flex w-full items-center gap-3 rounded-2xl border-[1.5px] border-accent bg-accent-soft px-4 py-3 text-left"
+        className="flex w-full cursor-pointer items-center gap-3.5 rounded-2xl border border-teal-600/20 bg-teal-50/70 px-4 py-3.5 text-left transition hover:border-teal-600/40 hover:bg-teal-50 dark:border-teal-400/20 dark:bg-teal-500/10 dark:hover:border-teal-400/35"
       >
-        <Calendar className="h-5 w-5 shrink-0 text-accent-dark" strokeWidth={2} />
-        <div className="flex-1">
-          <p className="text-[14.5px] font-bold">
+        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-teal-700/10 text-teal-700 dark:bg-teal-400/15 dark:text-teal-300">
+          <Calendar className="h-5 w-5" strokeWidth={2} />
+        </span>
+        <div className="min-w-0 flex-1">
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-teal-700/80 dark:text-teal-300/80">
+            Data escolhida
+          </p>
+          <p className="text-[15px] font-bold text-slate-900 dark:text-white">
             {dataSelecionada === hojeISO
-              ? "Hoje"
+              ? `Hoje · ${formatDiaMesCurto(dataSelecionada)}`
               : `${formatDiaSemanaCurto(dataSelecionada)}, ${formatDiaMesCurto(dataSelecionada)}`}
           </p>
-          <p className="text-[11.5px] font-semibold text-accent-dark">Para alterar a data, clique aqui</p>
         </div>
-        <ChevronDown className="h-4 w-4 shrink-0 text-accent-dark" strokeWidth={2.5} />
+        <span className="inline-flex items-center gap-1 rounded-full bg-white px-3 py-1.5 text-[12px] font-semibold text-teal-800 shadow-xs dark:bg-[#1C2529] dark:text-teal-300">
+          Alterar
+          <ChevronDown className="h-3.5 w-3.5" strokeWidth={2.5} />
+        </span>
       </button>
 
       <Modal open={aberto} onClose={() => setAberto(false)} title="Escolher data">
         <div>
-          <div className="mb-3 flex items-center justify-between">
+          <div className="mb-4 flex items-center justify-between">
             <button
               type="button"
               aria-label="Mês anterior"
               onClick={() => setMesReferencia((m) => addMonthsISO(m, -1))}
-              className="flex h-8 w-8 items-center justify-center rounded-full text-muted hover:bg-accent-soft hover:text-fg"
+              className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-full text-slate-500 transition hover:bg-teal-500/10 hover:text-teal-700 dark:text-slate-400 dark:hover:text-teal-300"
             >
               <ChevronLeft className="h-4 w-4" strokeWidth={2.5} />
             </button>
-            <span className="text-[14.5px] font-bold">{formatMesAno(mesReferencia)}</span>
+            <span className="text-[15px] font-bold capitalize text-slate-900 dark:text-white">
+              {formatMesAno(mesReferencia)}
+            </span>
             <button
               type="button"
               aria-label="Próximo mês"
               onClick={() => setMesReferencia((m) => addMonthsISO(m, 1))}
-              className="flex h-8 w-8 items-center justify-center rounded-full text-muted hover:bg-accent-soft hover:text-fg"
+              className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-full text-slate-500 transition hover:bg-teal-500/10 hover:text-teal-700 dark:text-slate-400 dark:hover:text-teal-300"
             >
               <ChevronRight className="h-4 w-4" strokeWidth={2.5} />
             </button>
           </div>
 
-          <div className="grid grid-cols-7 gap-1">
+          <div className="grid grid-cols-7 gap-1.5">
             {DIAS_SEMANA.map((d, i) => (
-              <div key={i} className="flex h-8 items-center justify-center text-[12px] font-bold text-muted">
+              <div
+                key={i}
+                className="flex h-8 items-center justify-center text-[11.5px] font-bold text-slate-400"
+              >
                 {d}
               </div>
             ))}
@@ -97,14 +106,14 @@ export function AgendarDataPicker({
                   type="button"
                   disabled={passado}
                   onClick={() => selecionar(diaISO)}
-                  className={`flex h-10 items-center justify-center rounded-full text-[13.5px] font-semibold transition-colors ${
+                  className={`flex h-10 cursor-pointer items-center justify-center rounded-full text-[13.5px] font-semibold transition-all disabled:cursor-not-allowed ${
                     ehSelecionado
-                      ? "bg-accent text-white"
+                      ? "bg-teal-700 text-white shadow-sm dark:bg-teal-500 dark:text-slate-950"
                       : passado
-                        ? "text-border"
+                        ? "text-slate-300 dark:text-slate-700"
                         : ehHoje
-                          ? "text-accent-dark"
-                          : "text-fg hover:bg-accent-soft"
+                          ? "border border-teal-600/40 text-teal-700 hover:bg-teal-50 dark:text-teal-300 dark:hover:bg-teal-500/15"
+                          : "text-slate-800 hover:bg-teal-50 dark:text-slate-200 dark:hover:bg-white/10"
                   }`}
                 >
                   {Number(diaISO.slice(8, 10))}

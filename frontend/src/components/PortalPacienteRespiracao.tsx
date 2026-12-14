@@ -1,29 +1,37 @@
 "use client";
 
 import { useEffect, useState, useRef } from "react";
-import Link from "next/link";
 import {
   Wind,
   Play,
   Pause,
   RotateCcw,
   PhoneCall,
-  ShieldAlert,
-  ArrowLeft,
-  Sparkles,
   HeartHandshake,
-  CheckCircle2,
+  Eye,
+  Hand,
+  Ear,
+  Flower2,
+  Coffee,
 } from "lucide-react";
 
-type FaseRespiracao = "inspire" | "segure" | "expire" | "pausa";
+type FaseRespiracao = "inspire" | "segure" | "expire";
 
-export function PortalPacienteRespiracao({ slug }: { slug: string }) {
+const ATERRAMENTO = [
+  { num: 5, titulo: "Coisas que você vê", desc: "Olhe ao redor e nomeie 5 detalhes do ambiente.", Icon: Eye },
+  { num: 4, titulo: "Coisas que você toca", desc: "Sinta a textura da roupa, da cadeira ou do chão.", Icon: Hand },
+  { num: 3, titulo: "Sons que você ouve", desc: "Perceba 3 ruídos suaves próximos ou distantes.", Icon: Ear },
+  { num: 2, titulo: "Cheiros no ar", desc: "Note 2 aromas ao seu redor neste instante.", Icon: Flower2 },
+  { num: 1, titulo: "Algo que você sente", desc: "Respire fundo e reconheça que você está seguro(a).", Icon: Coffee },
+];
+
+export function PortalPacienteRespiracao({ slug: _slug }: { slug: string }) {
   const [ativo, setAtivo] = useState(false);
   const [fase, setFase] = useState<FaseRespiracao>("inspire");
   const [segundosRestantes, setSegundosRestantes] = useState(4);
   const [ciclosCompletos, setCiclosCompletos] = useState(0);
 
-  const timerRef = useRef<NodeJS.Timeout | null>(null);
+  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   useEffect(() => {
     if (!ativo) {
@@ -33,22 +41,18 @@ export function PortalPacienteRespiracao({ slug }: { slug: string }) {
 
     timerRef.current = setInterval(() => {
       setSegundosRestantes((prev) => {
-        if (prev > 1) {
-          return prev - 1;
-        }
+        if (prev > 1) return prev - 1;
 
-        // Troca de fase
         if (fase === "inspire") {
           setFase("segure");
           return 7;
-        } else if (fase === "segure") {
+        }
+        if (fase === "segure") {
           setFase("expire");
           return 8;
-        } else if (fase === "expire") {
-          setCiclosCompletos((c) => c + 1);
-          setFase("inspire");
-          return 4;
         }
+        setCiclosCompletos((c) => c + 1);
+        setFase("inspire");
         return 4;
       });
     }, 1000);
@@ -65,201 +69,174 @@ export function PortalPacienteRespiracao({ slug }: { slug: string }) {
     setCiclosCompletos(0);
   }
 
-  const instrucaoFase = {
-    inspire: {
-      titulo: "Inspire pelo nariz",
-      descricao: "Puxe o ar suave e profundamente expandindo o abdômen",
-      corCirculo: "scale-125 border-teal-500 bg-teal-500/20 text-teal-600 shadow-[0_0_50px_rgba(20,184,166,0.3)]",
-    },
-    segure: {
-      titulo: "Segure a respiração",
-      descricao: "Mantenha o ar nos pulmões com calma e tranquilidade",
-      corCirculo: "scale-125 border-amber-500 bg-amber-500/20 text-amber-600 shadow-[0_0_50px_rgba(245,158,11,0.3)]",
-    },
-    expire: {
-      titulo: "Expire pela boca",
-      descricao: "Solte todo o ar bem devagar, esvaziando o peito",
-      corCirculo: "scale-90 border-indigo-500 bg-indigo-500/10 text-indigo-500 shadow-[0_0_30px_rgba(99,102,241,0.2)]",
-    },
-    pausa: {
-      titulo: "Pronto para começar",
-      descricao: "Aperte o botão abaixo para iniciar o exercício de respiração 4-7-8",
-      corCirculo: "scale-100 border-border bg-hover/30 text-fg",
-    },
-  };
-
-  const configAtual = ativo ? instrucaoFase[fase] : instrucaoFase.pausa;
+  const estadoVisual = !ativo
+    ? {
+        titulo: "Vamos respirar juntos",
+        descricao: "Toque em iniciar e acompanhe o ritmo suave do círculo.",
+        escala: "scale-95",
+        anel: "from-teal-500/20 via-emerald-400/15 to-teal-600/20",
+        borda: "border-teal-500/35",
+      }
+    : fase === "inspire"
+      ? {
+          titulo: "Inspire pelo nariz",
+          descricao: "Puxe o ar devagar, expandindo o abdômen.",
+          escala: "scale-115",
+          anel: "from-teal-400/35 via-emerald-300/25 to-teal-500/35",
+          borda: "border-teal-400",
+        }
+      : fase === "segure"
+        ? {
+            titulo: "Segure suavemente",
+            descricao: "Relaxe os ombros e mantenha o ar com calma.",
+            escala: "scale-115",
+            anel: "from-amber-300/30 via-teal-300/20 to-emerald-400/30",
+            borda: "border-amber-400/80",
+          }
+        : {
+            titulo: "Expire pela boca",
+            descricao: "Solte o ar bem devagar, esvaziando toda a tensão.",
+            escala: "scale-85",
+            anel: "from-sky-400/25 via-teal-400/20 to-indigo-400/25",
+            borda: "border-sky-400/70",
+          };
 
   return (
     <div className="space-y-6">
-      {/* Top Banner */}
-      <div className="rounded-2xl border border-border bg-card p-6 shadow-[0_8px_24px_var(--color-shadow)]">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="space-y-1">
-            <div className="inline-flex items-center gap-1.5 rounded-lg bg-teal-500/15 px-2.5 py-0.5 text-xs font-bold text-teal-600 border border-teal-500/30">
-              <Wind className="h-3.5 w-3.5" />
-              SOS Ansiedade & Respiração 4-7-8
-            </div>
-            <h1 className="text-xl sm:text-2xl font-black text-fg">
-              Acalme sua Mente e Corpo
-            </h1>
-            <p className="text-xs sm:text-sm text-muted">
-              A técnica de respiração 4-7-8 regula o sistema nervoso parassimpático e reduz crises de ansiedade em minutos.
-            </p>
-          </div>
-          <Link
-            href={`/agendar/${slug}`}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-border bg-card px-3.5 py-2 text-xs font-semibold text-fg hover:bg-hover transition w-fit"
-          >
-            <ArrowLeft className="h-3.5 w-3.5" />
-            Voltar ao Início
-          </Link>
-        </div>
+      {/* Cabeçalho */}
+      <div className="text-center">
+        <span className="inline-flex items-center gap-1.5 rounded-full bg-teal-500/10 px-3 py-1 text-[11.5px] font-semibold text-teal-700 dark:bg-teal-400/15 dark:text-teal-300">
+          <Wind className="h-3.5 w-3.5" />
+          Respiração Guiada 4-7-8
+        </span>
+        <h1 className="mt-2.5 text-2xl font-bold tracking-tight text-slate-900 dark:text-white sm:text-3xl">
+          Um momento para desacelerar
+        </h1>
+        <p className="mx-auto mt-1.5 max-w-lg text-[13.5px] text-slate-500 dark:text-slate-400">
+          Esta técnica acalma o sistema nervoso e reduz a sensação de aperto no peito em poucos ciclos.
+        </p>
       </div>
 
-      {/* Grid Principal: Exercício + Técnicas de Acolhimento */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* Exercício Interativo (7 cols) */}
-        <div className="lg:col-span-7">
-          <div className="rounded-2xl border border-border bg-card p-8 shadow-[0_8px_24px_var(--color-shadow)] flex flex-col items-center justify-center text-center space-y-6 min-h-[460px]">
-            {/* Círculo Animado de Respiração */}
-            <div className="relative flex items-center justify-center">
-              <div
-                className={`w-48 h-48 sm:w-56 sm:h-56 rounded-full border-4 flex flex-col items-center justify-center transition-all duration-1000 ease-in-out ${configAtual.corCirculo}`}
-              >
-                {ativo ? (
-                  <>
-                    <span className="text-4xl sm:text-5xl font-black">
-                      {segundosRestantes}s
-                    </span>
-                    <span className="mt-2 text-xs font-bold uppercase tracking-wider">
-                      {configAtual.titulo}
-                    </span>
-                  </>
-                ) : (
-                  <>
-                    <Wind className="h-10 w-10 text-teal-500 animate-pulse" />
-                    <span className="mt-2 text-xs font-bold text-muted">Respiração 4-7-8</span>
-                  </>
-                )}
-              </div>
-            </div>
+      {/* Santuário de Respiração */}
+      <section className="relative overflow-hidden rounded-3xl bg-gradient-to-b from-[#0E3638] via-[#124345] to-[#0B292B] px-6 py-10 text-center text-white shadow-[0_14px_40px_rgba(14,54,56,0.22)] sm:py-14">
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute left-1/2 top-1/2 h-80 w-80 -translate-x-1/2 -translate-y-1/2 rounded-full bg-teal-400/10 blur-3xl"
+        />
 
-            {/* Instrução da Fase Atual */}
-            <div className="max-w-sm space-y-1">
-              <h3 className="text-base font-extrabold text-fg">{configAtual.titulo}</h3>
-              <p className="text-xs text-muted leading-relaxed">
-                {configAtual.descricao}
+        {/* Orb respiratório */}
+        <div className="relative mx-auto flex h-60 w-60 items-center justify-center sm:h-64 sm:w-64">
+          <div
+            className={`absolute inset-0 rounded-full bg-gradient-to-br ${estadoVisual.anel} transition-transform duration-[3500ms] ease-in-out ${estadoVisual.escala}`}
+          />
+          <div
+            className={`relative flex h-44 w-44 flex-col items-center justify-center rounded-full border-2 ${estadoVisual.borda} bg-[#0F3335]/80 backdrop-blur-md transition-transform duration-[3500ms] ease-in-out ${estadoVisual.escala}`}
+          >
+            <span
+              className="text-5xl font-bold tracking-tight text-white"
+              style={{ fontVariantNumeric: "tabular-nums" }}
+            >
+              {ativo ? segundosRestantes : "4·7·8"}
+            </span>
+            <span className="mt-1 text-[11px] font-semibold uppercase tracking-widest text-teal-200/80">
+              {ativo ? "segundos" : "pronto"}
+            </span>
+          </div>
+        </div>
+
+        <div className="relative mt-6 space-y-1.5">
+          <h2 className="text-xl font-bold tracking-tight text-white">{estadoVisual.titulo}</h2>
+          <p className="mx-auto max-w-sm text-[13.5px] text-teal-100/80">{estadoVisual.descricao}</p>
+        </div>
+
+        {/* Controles */}
+        <div className="relative mt-7 flex flex-wrap items-center justify-center gap-3">
+          <button
+            type="button"
+            onClick={() => setAtivo((v) => !v)}
+            className="inline-flex cursor-pointer items-center gap-2 rounded-full bg-white px-7 py-3 text-[14px] font-bold text-[#0E3638] shadow-md transition hover:bg-teal-50 active:scale-[0.98]"
+          >
+            {ativo ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
+            {ativo ? "Pausar" : "Iniciar respiração"}
+          </button>
+
+          {(ativo || ciclosCompletos > 0) && (
+            <button
+              type="button"
+              onClick={reiniciar}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-white/25 bg-white/10 px-5 py-3 text-[13.5px] font-semibold text-white transition hover:bg-white/20"
+            >
+              <RotateCcw className="h-4 w-4" />
+              Reiniciar
+            </button>
+          )}
+        </div>
+
+        {ciclosCompletos > 0 && (
+          <p className="relative mt-5 inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3.5 py-1 text-[12px] font-semibold text-emerald-200">
+            {ciclosCompletos} {ciclosCompletos === 1 ? "ciclo concluído" : "ciclos concluídos"}
+          </p>
+        )}
+      </section>
+
+      {/* Aterramento 5-4-3-2-1 + Apoio CVV */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+        <section className="rounded-3xl border border-black/[0.06] bg-white p-6 shadow-[0_2px_12px_rgba(15,23,42,0.03)] dark:border-white/[0.07] dark:bg-[#141B1F] lg:col-span-8">
+          <div className="mb-4 flex items-center gap-2.5">
+            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-teal-500/10 text-teal-700 dark:bg-teal-400/15 dark:text-teal-300">
+              <HeartHandshake className="h-4 w-4" />
+            </span>
+            <div>
+              <h3 className="text-[15px] font-bold text-slate-900 dark:text-white">
+                Técnica de Aterramento 5-4-3-2-1
+              </h3>
+              <p className="text-[12px] text-slate-500 dark:text-slate-400">
+                Traga sua atenção suavemente de volta para o presente
               </p>
             </div>
-
-            {/* Controles de Ação */}
-            <div className="flex items-center gap-3">
-              <button
-                type="button"
-                onClick={() => setAtivo(!ativo)}
-                className={`flex items-center gap-2 rounded-xl px-6 py-3 text-xs font-bold text-white shadow-md active:scale-95 transition cursor-pointer ${
-                  ativo ? "bg-amber-600 hover:bg-amber-700" : "bg-teal-600 hover:bg-teal-700"
-                }`}
-              >
-                {ativo ? (
-                  <>
-                    <Pause className="h-4 w-4" /> Pausar
-                  </>
-                ) : (
-                  <>
-                    <Play className="h-4 w-4" /> Iniciar Respiração
-                  </>
-                )}
-              </button>
-
-              <button
-                type="button"
-                onClick={reiniciar}
-                className="flex items-center gap-1.5 rounded-xl border border-border bg-hover/30 px-4 py-3 text-xs font-bold text-muted hover:text-fg hover:bg-hover active:scale-95 transition cursor-pointer"
-                title="Reiniciar exercício"
-              >
-                <RotateCcw className="h-4 w-4" />
-                Reiniciar
-              </button>
-            </div>
-
-            {/* Contador de Ciclos */}
-            <div className="inline-flex items-center gap-2 rounded-xl bg-hover/40 px-3 py-1.5 text-xs text-muted">
-              <CheckCircle2 className="h-3.5 w-3.5 text-teal-500" />
-              <span>
-                <strong>{ciclosCompletos}</strong> ciclo(s) completo(s) nesta sessão
-              </span>
-            </div>
           </div>
-        </div>
 
-        {/* Coluna da Direita: Técnicas de Acolhimento & SOS (5 cols) */}
-        <div className="lg:col-span-5 space-y-6">
-          {/* Técnica 5-4-3-2-1 Grounding */}
-          <div className="rounded-2xl border border-border bg-card p-6 shadow-[0_8px_24px_var(--color-shadow)] space-y-3">
-            <h3 className="text-sm font-extrabold text-fg flex items-center gap-2">
-              <Sparkles className="h-4 w-4 text-accent" />
-              Técnica de Aterramento (5-4-3-2-1)
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+            {ATERRAMENTO.map((item) => (
+              <div
+                key={item.num}
+                className="flex items-start gap-3 rounded-2xl border border-black/[0.05] bg-slate-50/70 p-3.5 dark:border-white/[0.06] dark:bg-white/[0.025]"
+              >
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-teal-700/10 text-[13px] font-bold text-teal-800 dark:bg-teal-400/15 dark:text-teal-300">
+                  {item.num}
+                </span>
+                <div>
+                  <p className="text-[13px] font-bold text-slate-900 dark:text-white">{item.titulo}</p>
+                  <p className="mt-0.5 text-[12px] leading-snug text-slate-500 dark:text-slate-400">
+                    {item.desc}
+                  </p>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        <aside className="flex flex-col justify-between rounded-3xl border border-rose-500/15 bg-rose-50/60 p-6 dark:border-rose-400/15 dark:bg-rose-950/20 lg:col-span-4">
+          <div>
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-rose-500/12 px-2.5 py-1 text-[11px] font-bold text-rose-700 dark:text-rose-300">
+              <PhoneCall className="h-3 w-3" />
+              Apoio 24 horas
+            </span>
+            <h3 className="mt-3 text-[16px] font-bold text-slate-900 dark:text-white">
+              Precisa conversar agora?
             </h3>
-            <p className="text-xs text-muted">
-              Se você estiver sentindo muita ansiedade ou pensamentos acelerados, olhe ao seu redor e identifique:
+            <p className="mt-1.5 text-[13px] leading-relaxed text-slate-600 dark:text-slate-400">
+              Se estiver passando por um momento de crise intensa, o CVV oferece escuta gratuita, sigilosa e 24h por telefone ou chat.
             </p>
-
-            <ul className="space-y-2 text-xs text-fg">
-              <li className="flex items-start gap-2 rounded-lg bg-hover/20 p-2 border border-border/50">
-                <span className="font-extrabold text-accent">👁️ 5</span>
-                <span>Coisas que você pode <strong>ver</strong> ao seu redor.</span>
-              </li>
-              <li className="flex items-start gap-2 rounded-lg bg-hover/20 p-2 border border-border/50">
-                <span className="font-extrabold text-accent">🖐️ 4</span>
-                <span>Coisas que você pode <strong>tocar</strong> (sua roupa, a mesa, o chão).</span>
-              </li>
-              <li className="flex items-start gap-2 rounded-lg bg-hover/20 p-2 border border-border/50">
-                <span className="font-extrabold text-accent">👂 3</span>
-                <span>Sons que você pode <strong>ouvir</strong> neste momento.</span>
-              </li>
-              <li className="flex items-start gap-2 rounded-lg bg-hover/20 p-2 border border-border/50">
-                <span className="font-extrabold text-accent">👃 2</span>
-                <span>Aromas que você pode <strong>sentir o cheiro</strong>.</span>
-              </li>
-              <li className="flex items-start gap-2 rounded-lg bg-hover/20 p-2 border border-border/50">
-                <span className="font-extrabold text-accent">👅 1</span>
-                <span>Sabor que você pode <strong>degustar</strong> (um gole d&apos;água).</span>
-              </li>
-            </ul>
           </div>
-
-          {/* Banner de Emergência CVV */}
-          <div className="rounded-2xl border border-amber-500/30 bg-amber-500/10 p-6 shadow-sm space-y-3">
-            <div className="flex items-center gap-2">
-              <ShieldAlert className="h-5 w-5 text-amber-600" />
-              <h3 className="text-sm font-extrabold text-amber-800 dark:text-amber-300">
-                Apoio Emocional Imediato (CVV)
-              </h3>
-            </div>
-            <p className="text-xs text-amber-900/80 dark:text-amber-200/80 leading-relaxed">
-              Você não precisa passar por isso sozinho(a). Se estiver em crise extrema, entre em contato com o Centro de Valorização da Vida. O atendimento é gratuito, sigiloso e 24 horas por dia.
-            </p>
-            <div className="flex items-center gap-2 pt-1">
-              <a
-                href="tel:188"
-                className="flex items-center gap-2 rounded-xl bg-amber-600 px-4 py-2 text-xs font-bold text-white shadow hover:bg-amber-700 transition"
-              >
-                <PhoneCall className="h-3.5 w-3.5" />
-                Ligar 188 (Gratuito)
-              </a>
-              <a
-                href="https://cvv.org.br"
-                target="_blank"
-                rel="noreferrer"
-                className="rounded-xl border border-amber-600/40 px-3 py-2 text-xs font-bold text-amber-800 dark:text-amber-300 hover:bg-amber-500/20 transition"
-              >
-                Chat Online
-              </a>
-            </div>
-          </div>
-        </div>
+          <a
+            href="tel:188"
+            className="mt-5 inline-flex w-full items-center justify-center gap-2 rounded-full bg-rose-600 px-5 py-3 text-[13.5px] font-bold text-white shadow-sm transition hover:bg-rose-700"
+          >
+            <PhoneCall className="h-4 w-4" />
+            Ligar para o CVV (188)
+          </a>
+        </aside>
       </div>
     </div>
   );
