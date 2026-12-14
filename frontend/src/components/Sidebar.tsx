@@ -7,6 +7,7 @@ import { useClerk } from "@clerk/nextjs";
 import { BookOpen, Calendar, Home, LogOut, Megaphone, Mic, Settings, Users, Wrench } from "lucide-react";
 import type { Profissional } from "@/lib/api";
 import { iniciais } from "@/lib/format";
+import { AdminContaSwitcher } from "@/components/AdminContaSwitcher";
 
 const NAV_ITEMS = [
   { href: "/", label: "Visão geral", Icon: Home },
@@ -63,6 +64,8 @@ export function Sidebar({ profissional }: { profissional: Profissional }) {
             </span>
           </span>
         </Link>
+
+        <AdminContaSwitcher profissional={profissional} />
 
         <nav className="flex flex-1 flex-col gap-1">
           {NAV_ITEMS.map((item) => {

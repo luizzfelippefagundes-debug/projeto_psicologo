@@ -15,8 +15,12 @@ async function repassar(req: NextRequest, { params }: { params: Promise<{ caminh
   const destino = `${API_URL}/${caminho.join("/")}${req.nextUrl.search}`;
 
   const cabecalhos = new Headers(req.headers);
+  const adminAlvo = req.cookies.get("nc_admin_profissional_id")?.value;
   cabecalhos.delete("host");
   cabecalhos.delete("cookie"); // o backend não usa cookie; só Bearer
+  if (adminAlvo && /^\d+$/.test(adminAlvo)) {
+    cabecalhos.set("X-Admin-Profissional-Id", adminAlvo);
+  }
   if (!cabecalhos.has("authorization")) {
     const { getToken } = await auth();
     const token = await getToken();

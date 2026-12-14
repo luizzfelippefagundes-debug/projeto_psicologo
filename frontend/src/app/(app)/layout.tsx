@@ -2,6 +2,7 @@ import { Sidebar } from "@/components/Sidebar";
 import { BottomNavMobile } from "@/components/BottomNavMobile";
 import { NotificacaoPwa } from "@/components/BotaoInstalarPwa";
 import { TenantBrandIcons } from "@/components/TenantBrandIcons";
+import { AdminImpersonationBanner } from "@/components/AdminContaSwitcher";
 import { getMe } from "@/lib/api";
 
 export default async function AppLayout({
@@ -24,6 +25,7 @@ export default async function AppLayout({
         página fica escondido atrás dela.
       */}
       <main className="rolagem-contida h-full flex-1 overflow-y-auto px-4 pb-[calc(5.5rem+env(safe-area-inset-bottom))] pt-[calc(env(safe-area-inset-top)+1.25rem)] md:h-auto md:overflow-visible md:px-10 md:py-8 md:pb-8 md:pt-8">
+        <AdminImpersonationBanner profissional={profissional} />
         {children}
       </main>
       <BottomNavMobile profissional={profissional} />

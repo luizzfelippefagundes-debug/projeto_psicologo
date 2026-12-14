@@ -1,4 +1,5 @@
 import { auth } from "@clerk/nextjs/server";
+import { cookies } from "next/headers";
 import { redirect, unstable_rethrow } from "next/navigation";
 import type {
   AnamneseDetalhe,
@@ -21,10 +22,18 @@ const API_URL = process.env.API_URL ?? "http://localhost:8000";
 async function apiFetch<T>(path: string): Promise<T> {
   const { getToken } = await auth();
   const token = await getToken();
+  const cookieStore = await cookies();
+  const adminAlvo = cookieStore.get("nc_admin_profissional_id")?.value;
+
+  const headers: Record<string, string> = {};
+  if (token) headers.Authorization = `Bearer ${token}`;
+  if (adminAlvo && /^\d+$/.test(adminAlvo)) {
+    headers["X-Admin-Profissional-Id"] = adminAlvo;
+  }
 
   const res = await fetch(`${API_URL}${path}`, {
     cache: "no-store",
-    headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+    headers: Object.keys(headers).length ? headers : undefined,
   });
 
   if (res.status === 401) {
@@ -76,6 +85,8 @@ export type Profissional = {
   endereco_consultorio?: string | null;
   especialidade?: string | null;
   tema?: "classico" | "landing";
+  eh_superadmin?: boolean;
+  profissional_real_id?: number;
 };
 
 export function getMe() {

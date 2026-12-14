@@ -34,6 +34,9 @@ class Settings(BaseSettings):
     # Senha-mestra do dev pra acessar a área "Instrumentos" (financeiro) mesmo que o
     # profissional tenha definido a própria senha — nunca mostrada na tela de criação.
     financeiro_senha_mestra: str = "NoroesteDev2026!"
+    # E-mails de superadmin (separados por vírgula) autorizados a transitar entre contas
+    # de profissionais para suporte e conferência.
+    superadmin_emails: str = "noroestesistemastech@gmail.com"
 
     model_config = SettingsConfigDict(env_file=ROOT_ENV_FILE, extra="ignore")
 

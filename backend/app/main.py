@@ -1677,7 +1677,18 @@ async def me(profissional_id: int = Depends(auth.get_current_profissional_id)):
             "FROM profissionais WHERE id = $1",
             profissional_id,
         )
-    return dict(row)
+    dados = dict(row)
+    dados["eh_superadmin"] = auth.sessao_superadmin.get()
+    dados["profissional_real_id"] = auth.profissional_real_ctx.get() or profissional_id
+    return dados
+
+
+@app.get("/admin/profissionais")
+async def admin_listar_profissionais(_admin_id: int = Depends(auth.require_superadmin)):
+    """Lista todas as contas de profissionais para o superadmin alternar e dar suporte."""
+    async with db.pool.acquire() as conn:
+        rows = await conn.fetch("SELECT id, nome, email, slug, crp FROM fn_admin_listar_profissionais()")
+    return [dict(r) for r in rows]
 
 
 class ConfigBotBody(BaseModel):
