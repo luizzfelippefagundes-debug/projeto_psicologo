@@ -177,6 +177,7 @@ export function ProntuarioEvolucaoTab({
 
   const [gerandoResumoSigiloso, setGerandoResumoSigiloso] = useState(false);
   const [resumoSigiloso, setResumoSigiloso] = useState<string | null>(null);
+  const [metaResumoSigiloso, setMetaResumoSigiloso] = useState<{ evolucoes: number; plaud: number } | null>(null);
   const [erroResumoSigiloso, setErroResumoSigiloso] = useState<string | null>(null);
 
   async function handleGerarResumoSigiloso() {
@@ -192,6 +193,11 @@ export function ProntuarioEvolucaoTab({
       }
       const d = await res.json();
       setResumoSigiloso(d.resumo);
+      setMetaResumoSigiloso(
+        typeof d.total_evolucoes === "number" || typeof d.total_plaud === "number"
+          ? { evolucoes: d.total_evolucoes ?? 0, plaud: d.total_plaud ?? 0 }
+          : null
+      );
     } catch (err: unknown) {
       setErroResumoSigiloso(err instanceof Error ? err.message : "Erro ao gerar resumo sigiloso.");
     } finally {
@@ -377,7 +383,7 @@ export function ProntuarioEvolucaoTab({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {evolucoes.length > 0 && (
+          {(evolucoes.length > 0 || gravacoesPlaud.length > 0) && (
             <button
               type="button"
               disabled={gerandoResumoSigiloso}
@@ -389,7 +395,7 @@ export function ProntuarioEvolucaoTab({
               ) : (
                 <Lock className="size-3.5 text-accent" />
               )}
-              Resumo Sigiloso (CFP)
+              Resumo Geral (Plaud + CFP)
             </button>
           )}
 
@@ -433,9 +439,16 @@ export function ProntuarioEvolucaoTab({
       {resumoSigiloso && (
         <div className="rounded-2xl border border-emerald-500/30 bg-emerald-500/5 p-5 space-y-2.5 shadow-sm">
           <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-emerald-700 dark:text-emerald-300">
-              <Lock className="size-3.5" />
-              Resumo Clínico Sigiloso (Resolução CFP nº 01/2009)
+            <div>
+              <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-emerald-700 dark:text-emerald-300">
+                <Lock className="size-3.5" />
+                Resumo Geral Clínico (Resolução CFP nº 01/2009)
+              </div>
+              {metaResumoSigiloso && (
+                <p className="mt-0.5 text-[11px] text-muted">
+                  Síntese consolidada de {metaResumoSigiloso.evolucoes} evolução(ões) do prontuário e {metaResumoSigiloso.plaud} resumo(s) do Plaud.
+                </p>
+              )}
             </div>
             <button
               type="button"

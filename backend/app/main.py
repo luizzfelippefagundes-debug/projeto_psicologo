@@ -4550,39 +4550,81 @@ async def gerar_resumo_sigiloso_prontuario(
             paciente_id,
             profissional_id,
         )
-    if not evos:
-        raise HTTPException(status_code=400, detail="Ainda não há evoluções registradas para resumir.")
-
-    linhas = []
-    for e in evos:
-        linhas.append(
-            f"[{e['data_registro']}] Demanda: {e['demanda']} | Intervenção: {e['intervencao']} | "
-            f"Evolução: {e['evolucao']} | Encaminhamentos: {e['encaminhamentos'] or '-'}"
+        plauds = await conn.fetch(
+            """
+            SELECT pg.titulo, pg.resumo, pg.texto_curto,
+                   COALESCE(pg.gravado_em, pg.recebido_em) AS data_ref
+            FROM plaud_gravacoes pg
+            JOIN sessoes s ON s.id = pg.sessao_id
+            WHERE s.paciente_id = $1 AND pg.profissional_id = $2
+              AND (pg.resumo IS NOT NULL OR pg.texto_curto IS NOT NULL)
+            ORDER BY data_ref ASC, pg.id ASC
+            LIMIT 40
+            """,
+            paciente_id,
+            profissional_id,
         )
-    historico_txt = "\n".join(linhas)[:30000]
+    if not evos and not plauds:
+        raise HTTPException(
+            status_code=400,
+            detail="Ainda não há evoluções no prontuário nem gravações do Plaud vinculadas para resumir.",
+        )
+
+    blocos: list[str] = []
+    if evos:
+        linhas_evo = []
+        for e in evos:
+            if (e["intervencao"] or "").strip():
+                linhas_evo.append(
+                    f"[{e['data_registro']}] Demanda: {e['demanda']} | Intervenção: {e['intervencao']} | "
+                    f"Evolução: {e['evolucao']} | Encaminhamentos: {e['encaminhamentos'] or '-'}"
+                )
+            else:
+                linhas_evo.append(f"[{e['data_registro']}] {e['demanda']}:\n{e['evolucao']}")
+        blocos.append("=== EVOLUÇÕES DO PRONTUÁRIO ===\n" + "\n\n".join(linhas_evo))
+
+    if plauds:
+        linhas_plaud = []
+        for p in plauds:
+            data_str = p["data_ref"].strftime("%d/%m/%Y") if p["data_ref"] else "-"
+            conteudo = (p["resumo"] or p["texto_curto"] or "").strip()
+            if conteudo:
+                linhas_plaud.append(
+                    f"[{data_str}] {p['titulo'] or 'Sessão Plaud'}:\n{conteudo[:2500]}"
+                )
+        if linhas_plaud:
+            blocos.append("=== RESUMOS DOS ATENDIMENTOS (PLAUD) ===\n" + "\n\n".join(linhas_plaud))
+
+    historico_txt = "\n\n".join(blocos)[:36000]
 
     prompt = (
-        "Você é um psicólogo supervisor clínico redigindo um RESUMO DE PRONTUÁRIO em estrita "
+        "Você é um psicólogo supervisor clínico redigindo um RESUMO GERAL DE PRONTUÁRIO "
+        "(síntese consolidada de todos os atendimentos e resumos anteriores do paciente) em estrita "
         "conformidade com o Código de Ética Profissional do Psicólogo e a Resolução CFP nº 01/2009.\n"
         "Regras obrigatórias de sigilo:\n"
+        "- Sintetize toda a evolução longitudinal sem repetir informações duplicadas entre Plaud e prontuário.\n"
         "- Registre apenas o estritamente necessário para a continuidade do acompanhamento profissional.\n"
         "- NÃO cite nomes de terceiros, detalhes íntimos expositivos ou julgamentos morais.\n"
-        "- Organize em 4 tópicos curtos e objetivos: Síntese da Demanda, Intervenções Realizadas, "
-        "Evolução do Quadro Clínico e Diretrizes / Próximos Passos.\n"
+        "- Organize em 4 tópicos claros e objetivos: 1. Síntese da Demanda, 2. Intervenções Realizadas, "
+        "3. Evolução do Quadro Clínico ao Longo dos Atendimentos e 4. Diretrizes / Próximos Passos.\n"
         "- Linguagem técnica, impessoal e ética."
     )
     client = ia._get_client()
     resp = await client.chat.completions.create(
         model=ia.MODELO,
-        max_tokens=900,
+        max_tokens=1100,
         temperature=0.2,
         messages=[
             {"role": "system", "content": prompt},
-            {"role": "user", "content": f"Paciente: {pac['nome']}\n\nEvoluções:\n{historico_txt}"},
+            {"role": "user", "content": f"Paciente: {pac['nome']}\n\nHistórico completo:\n{historico_txt}"},
         ],
     )
     resumo = (resp.choices[0].message.content or "").strip()
-    return {"resumo": resumo}
+    return {
+        "resumo": resumo,
+        "total_evolucoes": len(evos),
+        "total_plaud": len(plauds),
+    }
 
 
 class RelatorioCFPBody(BaseModel):
