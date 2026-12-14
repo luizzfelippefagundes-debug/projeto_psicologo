@@ -30,7 +30,7 @@ export function ModalEditarPaciente({
   const [email, setEmail] = useState(paciente.email ?? "");
   const [cpf, setCpf] = useState(paciente.cpf ?? "");
   const [dataNascimento, setDataNascimento] = useState(paciente.data_nascimento ?? "");
-  const [tipoAtendimento, setTipoAtendimento] = useState<"individual" | "casal">(
+  const [tipoAtendimento, setTipoAtendimento] = useState<"individual" | "casal" | "pais">(
     paciente.tipo_atendimento ?? "individual"
   );
   const [tipoProcedimento, setTipoProcedimento] = useState<string>(
@@ -163,10 +163,11 @@ export function ModalEditarPaciente({
             <label className="mb-1 block text-xs font-semibold text-muted">Tipo de Atendimento</label>
             <Select
               value={tipoAtendimento}
-              onChange={(val) => setTipoAtendimento(val as "individual" | "casal")}
+              onChange={(val) => setTipoAtendimento(val as "individual" | "casal" | "pais")}
               options={[
                 { value: "individual", label: "Individual" },
                 { value: "casal", label: "Casal" },
+                { value: "pais", label: "Pais" },
               ]}
             />
           </div>

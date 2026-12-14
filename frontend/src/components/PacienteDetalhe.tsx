@@ -666,7 +666,13 @@ export function PacienteDetalhe({
             <InfoTile
               Icon={Users}
               label="Atendimento"
-              valor={pacienteAtual.tipo_atendimento === "individual" ? "Individual" : "Casal"}
+              valor={
+                pacienteAtual.tipo_atendimento === "individual"
+                  ? "Individual"
+                  : pacienteAtual.tipo_atendimento === "casal"
+                    ? "Casal"
+                    : "Pais"
+              }
             />
             <InfoTile Icon={Stethoscope} label="Procedimento" valor={labelProcedimento(pacienteAtual.tipo_procedimento)} />
             <InfoTile

@@ -1215,7 +1215,7 @@ TOOLS_SECRETARIA_OPENAI = [
                     "data_nascimento": {"type": "string", "description": "Data de nascimento no formato AAAA-MM-DD ou DD/MM/AAAA (opcional)."},
                     "cpf": {"type": "string", "description": "CPF do paciente (opcional)."},
                     "email": {"type": "string", "description": "E-mail do paciente (opcional)."},
-                    "tipo_atendimento": {"type": "string", "enum": ["individual", "casal"], "description": "Tipo de atendimento (padrão: individual)."},
+                    "tipo_atendimento": {"type": "string", "enum": ["individual", "casal", "pais"], "description": "Tipo de atendimento (padrão: individual)."},
                     "tipo_procedimento": {"type": "string", "description": "Procedimento (consulta_psicologica, avaliacao_neuropsicologica, plano_neurodesenvolvimento, plano_casal, plano_terapeutico, neuromodulacao)."}
                 },
                 "required": ["nome", "telefone"],
@@ -1239,7 +1239,7 @@ TOOLS_SECRETARIA_OPENAI = [
                     "cpf": {"type": "string", "description": "CPF do paciente (opcional)."},
                     "email": {"type": "string", "description": "E-mail do paciente (opcional)."},
                     "tipo_procedimento": {"type": "string", "description": "Procedimento (opcional)."},
-                    "tipo_atendimento": {"type": "string", "enum": ["individual", "casal"], "description": "Tipo de atendimento (individual ou casal)."}
+                    "tipo_atendimento": {"type": "string", "enum": ["individual", "casal", "pais"], "description": "Tipo de atendimento (individual, casal ou pais)."}
                 },
                 "required": ["paciente_nome", "data_str", "hora"],
             },

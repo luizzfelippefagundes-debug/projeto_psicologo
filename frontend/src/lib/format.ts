@@ -5,7 +5,7 @@ export type Paciente = {
   email: string | null;
   cpf?: string | null;
   data_nascimento: string | null;
-  tipo_atendimento: "individual" | "casal";
+  tipo_atendimento: "individual" | "casal" | "pais";
   tipo_procedimento: string | null;
   status: "ativo" | "inativo";
   criado_em: string;

@@ -329,7 +329,7 @@ async def processar_arquivos_paciente(
 
     tipo_atendimento = (
         dados_ia.get("tipo_atendimento")
-        if dados_ia.get("tipo_atendimento") in ("individual", "casal")
+        if dados_ia.get("tipo_atendimento") in ("individual", "casal", "pais")
         else "individual"
     )
     tipo_procedimento = dados_ia.get("tipo_procedimento") or (

@@ -67,7 +67,7 @@ type FormState = {
   telefone: string;
   email: string;
   dataNascimento: string;
-  tipoAtendimento: "individual" | "casal";
+  tipoAtendimento: "individual" | "casal" | "pais";
   tipoProcedimento: string;
   status: "ativo" | "inativo";
   consentimentoLgpd: boolean;
@@ -1250,11 +1250,12 @@ export function PacientesTable({
                 id="tipo"
                 value={form.tipoAtendimento}
                 onChange={(value) =>
-                  setForm({ ...form, tipoAtendimento: value as "individual" | "casal" })
+                  setForm({ ...form, tipoAtendimento: value as "individual" | "casal" | "pais" })
                 }
                 options={[
                   { value: "individual", label: "Individual" },
                   { value: "casal", label: "Casal" },
+                  { value: "pais", label: "Pais" },
                 ]}
               />
             </div>

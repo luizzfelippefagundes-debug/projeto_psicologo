@@ -2095,7 +2095,7 @@ class PacienteUpdateBody(BaseModel):
 
 @app.post("/pacientes", status_code=status.HTTP_201_CREATED)
 async def criar_paciente(body: PacienteBody, profissional_id: int = Depends(auth.get_current_profissional_id)):
-    if body.tipo_atendimento not in ("individual", "casal"):
+    if body.tipo_atendimento not in ("individual", "casal", "pais"):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="tipo_atendimento inválido")
     if body.tipo_procedimento not in TIPOS_PROCEDIMENTO:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="tipo_procedimento inválido")
@@ -2212,7 +2212,7 @@ async def editar_paciente(
     body: PacienteUpdateBody,
     profissional_id: int = Depends(auth.get_current_profissional_id),
 ):
-    if body.tipo_atendimento is not None and body.tipo_atendimento not in ("individual", "casal"):
+    if body.tipo_atendimento is not None and body.tipo_atendimento not in ("individual", "casal", "pais"):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="tipo_atendimento inválido")
     if body.tipo_procedimento is not None and body.tipo_procedimento not in TIPOS_PROCEDIMENTO:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="tipo_procedimento inválido")
