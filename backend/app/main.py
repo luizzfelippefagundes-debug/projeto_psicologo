@@ -2106,15 +2106,6 @@ async def criar_paciente(body: PacienteBody, profissional_id: int = Depends(auth
         )
 
     async with db.pool.acquire() as conn:
-        existente = await conn.fetchval(
-            "SELECT id FROM pacientes WHERE profissional_id = $1 AND telefone = $2",
-            profissional_id, body.telefone,
-        )
-        if existente:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT, detail="Já existe um paciente com esse telefone"
-            )
-
         row = await conn.fetchrow(
             """
             INSERT INTO pacientes (
@@ -2246,16 +2237,6 @@ async def editar_paciente(
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Paciente não encontrado")
 
         await _tipo_atendimento_do_profissional(conn, profissional_id, body.tipo_atendimento_padrao_id)
-
-        if body.telefone is not None:
-            duplicado = await conn.fetchval(
-                "SELECT id FROM pacientes WHERE profissional_id = $1 AND telefone = $2 AND id <> $3",
-                profissional_id, body.telefone, paciente_id,
-            )
-            if duplicado:
-                raise HTTPException(
-                    status_code=status.HTTP_409_CONFLICT, detail="Já existe um paciente com esse telefone"
-                )
 
         row = await conn.fetchrow(
             """
