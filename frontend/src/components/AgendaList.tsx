@@ -931,11 +931,13 @@ export function AgendaList({
         open={modalAberto}
         onClose={() => setModalAberto(false)}
         title={sessaoEditando ? "Editar sessão" : "Nova sessão"}
+        size="md"
       >
         <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+          {/* Paciente com busca digitável */}
           <div className="flex flex-col">
             <div className="mb-1.5 flex items-center justify-between gap-2">
-              <label htmlFor="paciente" className="text-sm font-semibold">
+              <label htmlFor="paciente" className="text-[12.5px] font-bold text-fg">
                 Paciente
               </label>
               {!sessaoEditando && (
@@ -945,9 +947,9 @@ export function AgendaList({
                     setNovoPacienteAberto((v) => !v);
                     setErroNovoPaciente(null);
                   }}
-                  className="text-xs font-bold text-accent hover:underline"
+                  className="cursor-pointer rounded-lg border border-border bg-sidebar px-2.5 py-1 text-[11.5px] font-semibold text-fg transition hover:bg-accent-soft"
                 >
-                  {novoPacienteAberto ? "Cancelar novo paciente" : "+ Novo paciente"}
+                  {novoPacienteAberto ? "Cancelar cadastro" : "+ Novo paciente"}
                 </button>
               )}
             </div>
@@ -955,7 +957,9 @@ export function AgendaList({
               id="paciente"
               value={form.pacienteId}
               onChange={(value) => setForm({ ...form, pacienteId: value })}
-              placeholder="Selecione um paciente"
+              placeholder="Selecione ou digite o nome do paciente"
+              searchable
+              searchPlaceholder="Digite o nome do paciente..."
               options={pacientesLista.map((p) => ({ value: String(p.id), label: p.nome }))}
             />
 
@@ -1011,52 +1015,56 @@ export function AgendaList({
             )}
           </div>
 
-          <div className="flex flex-col">
-            <label htmlFor="local" className="mb-1.5 text-sm font-semibold">
-              Local
-            </label>
-            <Select
-              id="local"
-              value={form.localId}
-              onChange={(value) => setForm({ ...form, localId: value })}
-              options={locais.map((l) => ({ value: String(l.id), label: l.nome }))}
-            />
-          </div>
-
-          {tiposAtendimento.length > 0 && (
+          {/* Local + Tipo de atendimento lado a lado */}
+          <div className={`grid gap-3 ${tiposAtendimento.length > 0 ? "sm:grid-cols-2" : "grid-cols-1"}`}>
             <div className="flex flex-col">
-              <label htmlFor="tipo-atendimento" className="mb-1.5 text-sm font-semibold">
-                Tipo de atendimento
+              <label htmlFor="local" className="mb-1.5 text-[12.5px] font-bold text-fg">
+                Local
               </label>
               <Select
-                id="tipo-atendimento"
-                value={form.tipoAtendimentoId}
-                onChange={(value) => {
-                  // escolher o tipo já ajusta a duração do bloco na agenda
-                  const escolhido = tiposAtendimento.find((t) => String(t.id) === value);
-                  setForm({
-                    ...form,
-                    tipoAtendimentoId: value,
-                    duracao: escolhido ? String(escolhido.duracao_minutos) : form.duracao,
-                  });
-                }}
-                options={[
-                  { value: "", label: "Sem tipo definido" },
-                  ...tiposAtendimento.map((t) => ({
-                    value: String(t.id),
-                    label:
-                      t.cobranca === "sessao" && t.valor > 0
-                        ? `${t.nome} — R$ ${t.valor.toLocaleString("pt-BR", { minimumFractionDigits: 2 })} · ${t.duracao_minutos} min`
-                        : `${t.nome} · ${t.duracao_minutos} min`,
-                  })),
-                ]}
+                id="local"
+                value={form.localId}
+                onChange={(value) => setForm({ ...form, localId: value })}
+                options={locais.map((l) => ({ value: String(l.id), label: l.nome }))}
               />
             </div>
-          )}
 
-          <div className="grid grid-cols-2 gap-3">
+            {tiposAtendimento.length > 0 && (
+              <div className="flex flex-col">
+                <label htmlFor="tipo-atendimento" className="mb-1.5 text-[12.5px] font-bold text-fg">
+                  Tipo de atendimento
+                </label>
+                <Select
+                  id="tipo-atendimento"
+                  value={form.tipoAtendimentoId}
+                  onChange={(value) => {
+                    const escolhido = tiposAtendimento.find((t) => String(t.id) === value);
+                    setForm({
+                      ...form,
+                      tipoAtendimentoId: value,
+                      duracao: escolhido ? String(escolhido.duracao_minutos) : form.duracao,
+                    });
+                  }}
+                  options={[
+                    { value: "", label: "Sem tipo definido" },
+                    ...tiposAtendimento.map((t) => ({
+                      value: String(t.id),
+                      label: t.nome,
+                      badge:
+                        t.cobranca === "sessao" && t.valor > 0
+                          ? `R$ ${t.valor.toLocaleString("pt-BR", { minimumFractionDigits: 2 })} · ${t.duracao_minutos}m`
+                          : `${t.duracao_minutos} min`,
+                    })),
+                  ]}
+                />
+              </div>
+            )}
+          </div>
+
+          {/* Data, Hora e Duração em 3 colunas */}
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div className="flex flex-col">
-              <label htmlFor="data" className="mb-1.5 text-sm font-semibold">
+              <label htmlFor="data" className="mb-1.5 text-[12.5px] font-bold text-fg">
                 Data
               </label>
               <input
@@ -1065,11 +1073,11 @@ export function AgendaList({
                 required
                 value={form.data}
                 onChange={(e) => setForm({ ...form, data: e.target.value })}
-                className="rounded-xl border-[1.5px] border-border bg-[var(--color-accent-soft)] px-3 py-2.5 text-[14.5px] outline-none focus:border-accent"
+                className="min-h-11 rounded-xl border border-border bg-sidebar px-3.5 py-2 text-[13.5px] font-medium text-fg outline-none transition focus:border-accent-dark focus:ring-2 focus:ring-accent/20"
               />
             </div>
             <div className="flex flex-col">
-              <label htmlFor="hora" className="mb-1.5 text-sm font-semibold">
+              <label htmlFor="hora" className="mb-1.5 text-[12.5px] font-bold text-fg">
                 Hora
               </label>
               <input
@@ -1078,14 +1086,11 @@ export function AgendaList({
                 required
                 value={form.hora}
                 onChange={(e) => setForm({ ...form, hora: e.target.value })}
-                className="rounded-xl border-[1.5px] border-border bg-[var(--color-accent-soft)] px-3 py-2.5 text-[14.5px] outline-none focus:border-accent"
+                className="min-h-11 rounded-xl border border-border bg-sidebar px-3.5 py-2 text-[13.5px] font-medium text-fg outline-none transition focus:border-accent-dark focus:ring-2 focus:ring-accent/20"
               />
             </div>
-          </div>
-
-          <div className="grid grid-cols-2 gap-3">
             <div className="flex flex-col">
-              <label htmlFor="duracao" className="mb-1.5 text-sm font-semibold">
+              <label htmlFor="duracao" className="mb-1.5 text-[12.5px] font-bold text-fg">
                 Duração (min)
               </label>
               <input
@@ -1096,11 +1101,15 @@ export function AgendaList({
                 required
                 value={form.duracao}
                 onChange={(e) => setForm({ ...form, duracao: e.target.value })}
-                className="rounded-xl border-[1.5px] border-border bg-[var(--color-accent-soft)] px-3 py-2.5 text-[14.5px] outline-none focus:border-accent"
+                className="min-h-11 rounded-xl border border-border bg-sidebar px-3.5 py-2 text-[13.5px] font-medium text-fg outline-none transition focus:border-accent-dark focus:ring-2 focus:ring-accent/20"
               />
             </div>
+          </div>
+
+          {/* Modalidade + Horário fixo / Repetição lado a lado */}
+          <div className={`grid grid-cols-1 gap-3 ${!sessaoEditando ? "sm:grid-cols-2" : ""}`}>
             <div className="flex flex-col">
-              <label htmlFor="modalidade" className="mb-1.5 text-sm font-semibold">
+              <label htmlFor="modalidade" className="mb-1.5 text-[12.5px] font-bold text-fg">
                 Modalidade
               </label>
               <Select
@@ -1115,12 +1124,10 @@ export function AgendaList({
                 ]}
               />
             </div>
-          </div>
 
-          {!sessaoEditando && (
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            {!sessaoEditando && (
               <div className="flex flex-col">
-                <label htmlFor="recorrencia" className="mb-1.5 text-sm font-semibold">
+                <label htmlFor="recorrencia" className="mb-1.5 text-[12.5px] font-bold text-fg">
                   Horário fixo / Repetição
                 </label>
                 <Select
@@ -1140,37 +1147,37 @@ export function AgendaList({
                   ]}
                 />
               </div>
+            )}
+          </div>
 
-              {form.recorrencia !== "unica" && (
-                <div className="flex flex-col">
-                  <label htmlFor="recorrenciaQtd" className="mb-1.5 text-sm font-semibold">
-                    Quantas sessões gerar
-                  </label>
-                  <input
-                    id="recorrenciaQtd"
-                    type="number"
-                    min={2}
-                    max={24}
-                    value={form.recorrenciaQuantidade}
-                    onChange={(e) => setForm({ ...form, recorrenciaQuantidade: e.target.value })}
-                    className="rounded-xl border-[1.5px] border-border bg-[var(--color-accent-soft)] px-3 py-2.5 text-[14.5px] outline-none focus:border-accent"
-                  />
-                </div>
-              )}
+          {!sessaoEditando && form.recorrencia !== "unica" && (
+            <div className="flex items-center justify-between gap-3 rounded-xl border border-border bg-sidebar/70 px-4 py-2.5">
+              <label htmlFor="recorrenciaQtd" className="text-[12.5px] font-semibold text-fg">
+                Quantas sessões gerar na sequência?
+              </label>
+              <input
+                id="recorrenciaQtd"
+                type="number"
+                min={2}
+                max={24}
+                value={form.recorrenciaQuantidade}
+                onChange={(e) => setForm({ ...form, recorrenciaQuantidade: e.target.value })}
+                className="h-9 w-24 rounded-lg border border-border bg-card px-3 text-center text-[13.5px] font-bold text-fg outline-none focus:border-accent-dark"
+              />
             </div>
           )}
 
           <div className="flex flex-col">
-            <label htmlFor="observacoes" className="mb-1.5 text-sm font-semibold">
+            <label htmlFor="observacoes" className="mb-1.5 text-[12.5px] font-bold text-fg">
               Anotações
             </label>
             <textarea
               id="observacoes"
-              rows={3}
+              rows={2}
               value={form.observacoes}
               onChange={(e) => setForm({ ...form, observacoes: e.target.value })}
               placeholder="Observações sobre a sessão..."
-              className="rounded-xl border-[1.5px] border-border bg-[var(--color-accent-soft)] px-3 py-2.5 text-[14.5px] outline-none focus:border-accent"
+              className="rounded-xl border border-border bg-sidebar px-3.5 py-2.5 text-[13.5px] text-fg placeholder:text-muted/70 outline-none transition focus:border-accent-dark focus:ring-2 focus:ring-accent/20"
             />
           </div>
 
