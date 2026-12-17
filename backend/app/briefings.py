@@ -106,7 +106,7 @@ def _montar_mensagem_vespertina(nome_dra: str, data_amanha: datetime.date, agend
         hora_str = s["data_hora"].astimezone(BRASILIA).strftime("%H:%M")
         proc = _formatar_procedimento(s["tipo_procedimento"])
         local = f" · {s['local_nome']}" if s.get("local_nome") else ""
-        modalidade = " (Teleconsulta)" if s.get("modalidade") == "online" else ""
+        modalidade = " (Teleconsulta)" if s.get("modalidade") in ("online", "teleconsulta") else ""
         itens_cronologicos.append((
             s["data_hora"],
             f"• ⏰ *{hora_str}* - {s['paciente_nome']} ({proc}){modalidade}{local}",
@@ -169,7 +169,7 @@ def _montar_mensagem_matinal(nome_dra: str, data_hoje: datetime.date, agenda: di
         hora_str = s["data_hora"].astimezone(BRASILIA).strftime("%H:%M")
         proc = _formatar_procedimento(s["tipo_procedimento"])
         local = f" · {s['local_nome']}" if s.get("local_nome") else ""
-        modalidade = " (Online)" if s.get("modalidade") == "online" else ""
+        modalidade = " (Online)" if s.get("modalidade") in ("online", "teleconsulta") else ""
         itens_cronologicos.append((
             s["data_hora"],
             f"• ⏰ *{hora_str}* - {s['paciente_nome']} ({proc}){modalidade}{local}",
@@ -211,54 +211,72 @@ async def verificar_e_enviar_briefings() -> None:
     if not deve_enviar_vespertino and not deve_enviar_matinal:
         return
 
+    # Em tarefas de background o contexto de tenant começa vazio (None), então
+    # SELECT direto em `profissionais` retorna 0 linhas por causa do RLS.
+    # Usamos fn_listar_profissionais_bot_ativos() (SECURITY DEFINER) e setamos
+    # db.profissional_atual para cada profissional antes de consultar/atualizar.
+    db.profissional_atual.set(None)
     async with db.pool.acquire() as conn:
-        profissionais = await conn.fetch(
-            """
-            SELECT id, nome, whatsapp_instance, telefone_notificacao,
-                   ultimo_briefing_matinal, ultimo_briefing_vespertino
-            FROM profissionais
-            WHERE whatsapp_instance IS NOT NULL
-              AND telefone_notificacao IS NOT NULL
-            """
-        )
+        rows_ids = await conn.fetch("SELECT fn_listar_profissionais_bot_ativos() AS id")
 
-        for prof in profissionais:
-            pid = prof["id"]
-            inst = prof["whatsapp_instance"]
-            tel = prof["telefone_notificacao"]
+    for row_id in rows_ids:
+        pid = row_id["id"]
+        token_ctx = db.profissional_atual.set(pid)
+        try:
+            async with db.pool.acquire() as conn:
+                prof = await conn.fetchrow(
+                    """
+                    SELECT id, nome, whatsapp_instance, telefone_notificacao,
+                           ultimo_briefing_matinal, ultimo_briefing_vespertino
+                    FROM profissionais
+                    WHERE id = $1
+                      AND whatsapp_instance IS NOT NULL
+                      AND TRIM(whatsapp_instance) <> ''
+                      AND telefone_notificacao IS NOT NULL
+                      AND TRIM(telefone_notificacao) <> ''
+                    """,
+                    pid,
+                )
+                if not prof:
+                    continue
 
-            # Envio Vespertino (dia seguinte)
-            if deve_enviar_vespertino:
-                if prof["ultimo_briefing_vespertino"] != hoje:
-                    amanha = hoje + timedelta(days=1)
-                    agenda_amanha = await _buscar_agenda_dia(conn, pid, amanha)
-                    texto_vespertino = _montar_mensagem_vespertina(prof["nome"], amanha, agenda_amanha)
+                inst = prof["whatsapp_instance"]
+                tel = prof["telefone_notificacao"]
 
-                    try:
-                        logger.info("Enviando aviso de agenda do dia seguinte para %s (%s)", prof["nome"], tel)
-                        await evolution.enviar_mensagem_proativa(inst, tel, texto_vespertino)
-                        await conn.execute(
-                            "UPDATE profissionais SET ultimo_briefing_vespertino = $1 WHERE id = $2",
-                            hoje, pid,
-                        )
-                    except Exception:
-                        logger.exception("Falha ao enviar aviso vespertino para profissional %s", pid)
+                # Envio Vespertino (dia seguinte)
+                if deve_enviar_vespertino:
+                    if prof["ultimo_briefing_vespertino"] != hoje:
+                        amanha = hoje + timedelta(days=1)
+                        agenda_amanha = await _buscar_agenda_dia(conn, pid, amanha)
+                        texto_vespertino = _montar_mensagem_vespertina(prof["nome"], amanha, agenda_amanha)
 
-            # Envio Matinal (hoje)
-            if deve_enviar_matinal:
-                if prof["ultimo_briefing_matinal"] != hoje:
-                    agenda_hoje = await _buscar_agenda_dia(conn, pid, hoje)
-                    texto_matinal = _montar_mensagem_matinal(prof["nome"], hoje, agenda_hoje)
+                        try:
+                            logger.info("Enviando aviso de agenda do dia seguinte para %s (%s)", prof["nome"], tel)
+                            await evolution.enviar_mensagem_proativa(inst, tel, texto_vespertino)
+                            await conn.execute(
+                                "UPDATE profissionais SET ultimo_briefing_vespertino = $1 WHERE id = $2",
+                                hoje, pid,
+                            )
+                        except Exception:
+                            logger.exception("Falha ao enviar aviso vespertino para profissional %s", pid)
 
-                    try:
-                        logger.info("Enviando briefing matinal para %s (%s)", prof["nome"], tel)
-                        await evolution.enviar_mensagem_proativa(inst, tel, texto_matinal)
-                        await conn.execute(
-                            "UPDATE profissionais SET ultimo_briefing_matinal = $1 WHERE id = $2",
-                            hoje, pid,
-                        )
-                    except Exception:
-                        logger.exception("Falha ao enviar briefing matinal para profissional %s", pid)
+                # Envio Matinal (hoje)
+                if deve_enviar_matinal:
+                    if prof["ultimo_briefing_matinal"] != hoje:
+                        agenda_hoje = await _buscar_agenda_dia(conn, pid, hoje)
+                        texto_matinal = _montar_mensagem_matinal(prof["nome"], hoje, agenda_hoje)
+
+                        try:
+                            logger.info("Enviando briefing matinal para %s (%s)", prof["nome"], tel)
+                            await evolution.enviar_mensagem_proativa(inst, tel, texto_matinal)
+                            await conn.execute(
+                                "UPDATE profissionais SET ultimo_briefing_matinal = $1 WHERE id = $2",
+                                hoje, pid,
+                            )
+                        except Exception:
+                            logger.exception("Falha ao enviar briefing matinal para profissional %s", pid)
+        finally:
+            db.profissional_atual.reset(token_ctx)
 
 
 async def loop_briefings() -> None:

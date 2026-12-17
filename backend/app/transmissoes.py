@@ -118,19 +118,26 @@ async def verificar_e_enviar_aniversarios() -> None:
     dia = agora.day
     ano = agora.year
 
+    db.profissional_atual.set(None)
     async with db.pool.acquire() as conn:
-        profissionais = await conn.fetch(
-            """
-            SELECT id, nome, whatsapp_instance
-            FROM profissionais
-            WHERE whatsapp_instance IS NOT NULL AND TRIM(whatsapp_instance) <> ''
-            """
-        )
+        rows_ids = await conn.fetch("SELECT fn_listar_profissionais_bot_ativos() AS id")
 
-    for prof in profissionais:
-        token = db.profissional_atual.set(prof["id"])
+    for row_id in rows_ids:
+        pid = row_id["id"]
+        token = db.profissional_atual.set(pid)
         try:
             async with db.pool.acquire() as conn:
+                prof = await conn.fetchrow(
+                    """
+                    SELECT id, nome, whatsapp_instance
+                    FROM profissionais
+                    WHERE id = $1
+                      AND whatsapp_instance IS NOT NULL AND TRIM(whatsapp_instance) <> ''
+                    """,
+                    pid,
+                )
+                if not prof:
+                    continue
                 cfg = await conn.fetchrow(
                     """
                     SELECT aniversario_auto, aniversario_hora, aniversario_mensagem
