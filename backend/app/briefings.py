@@ -76,25 +76,57 @@ async def _buscar_agenda_dia(conn, profissional_id: int, data_alvo: datetime.dat
         profissional_id, inicio_dia, fim_dia,
     )
 
-    return {"sessoes": sessoes, "bloqueios": bloqueios}
+    aniversariantes = await conn.fetch(
+        """
+        SELECT id, nome, data_nascimento
+        FROM pacientes
+        WHERE profissional_id = $1
+          AND status = 'ativo'
+          AND data_nascimento IS NOT NULL
+          AND EXTRACT(MONTH FROM data_nascimento) = $2
+          AND EXTRACT(DAY FROM data_nascimento) = $3
+        ORDER BY nome ASC
+        """,
+        profissional_id, data_alvo.month, data_alvo.day,
+    )
+
+    return {"sessoes": sessoes, "bloqueios": bloqueios, "aniversariantes": aniversariantes}
+
+
+def _formatar_bloco_aniversariantes(aniversariantes: list, data_alvo: datetime.date, rotulo: str) -> list[str]:
+    if not aniversariantes:
+        return []
+    linhas = [f"\n🎂 *Aniversariantes de {rotulo}:*"]
+    for p in aniversariantes:
+        dn = p.get("data_nascimento")
+        idade_txt = ""
+        if dn and 1900 < dn.year <= data_alvo.year:
+            idade = data_alvo.year - dn.year
+            idade_txt = f" ({idade} anos)"
+        linhas.append(f"• 🎉 {p['nome']}{idade_txt}")
+    return linhas
 
 
 def _montar_mensagem_vespertina(nome_dra: str, data_amanha: datetime.date, agenda: dict) -> str:
     sessoes = agenda["sessoes"]
     bloqueios = agenda["bloqueios"]
+    aniversariantes = agenda.get("aniversariantes") or []
     dia_str = _nome_dia_semana(datetime.combine(data_amanha, dtime.min))
     data_fmt = data_amanha.strftime("%d/%m")
 
     primeiro_nome = nome_dra.split()[0] if nome_dra else "Doutora"
     saudacao = f"Boa noite, Dra. {primeiro_nome}! 🌙"
+    bloco_aniv = _formatar_bloco_aniversariantes(aniversariantes, data_amanha, "amanhã")
 
     if not sessoes and not bloqueios:
-        return (
-            f"{saudacao}\n\n"
+        linhas = [
+            f"{saudacao}\n",
             f"Passando para avisar que você não possui atendimentos ou compromissos agendados "
-            f"para amanhã ({dia_str}, {data_fmt}) até o momento.\n\n"
-            f"Aproveite para descansar ou organizar seus projetos! ✨"
-        )
+            f"para amanhã ({dia_str}, {data_fmt}) até o momento.",
+        ]
+        linhas.extend(bloco_aniv)
+        linhas.append("\nAproveite para descansar ou organizar seus projetos! ✨")
+        return "\n".join(linhas)
 
     linhas = [
         f"{saudacao}",
@@ -139,6 +171,7 @@ def _montar_mensagem_vespertina(nome_dra: str, data_amanha: datetime.date, agend
         primeira_hora = sessoes[0]["data_hora"].astimezone(BRASILIA).strftime("%H:%M")
         linhas.append(f"⏰ Sua primeira consulta amanhã começa às *{primeira_hora}*.")
 
+    linhas.extend(bloco_aniv)
     linhas.append("\nTenha uma excelente noite e um ótimo descanso! ✨")
     return "\n".join(linhas)
 
@@ -146,18 +179,22 @@ def _montar_mensagem_vespertina(nome_dra: str, data_amanha: datetime.date, agend
 def _montar_mensagem_matinal(nome_dra: str, data_hoje: datetime.date, agenda: dict) -> str:
     sessoes = agenda["sessoes"]
     bloqueios = agenda["bloqueios"]
+    aniversariantes = agenda.get("aniversariantes") or []
     dia_str = _nome_dia_semana(datetime.combine(data_hoje, dtime.min))
     data_fmt = data_hoje.strftime("%d/%m")
 
     primeiro_nome = nome_dra.split()[0] if nome_dra else "Doutora"
     saudacao = f"Bom dia, Dra. {primeiro_nome}! ☀️"
+    bloco_aniv = _formatar_bloco_aniversariantes(aniversariantes, data_hoje, "hoje")
 
     if not sessoes and not bloqueios:
-        return (
-            f"{saudacao}\n\n"
-            f"Hoje ({dia_str}, {data_fmt}) você não possui consultas agendadas na clínica.\n\n"
-            f"Desejo um excelente e produtivo dia! 🌸"
-        )
+        linhas = [
+            f"{saudacao}\n",
+            f"Hoje ({dia_str}, {data_fmt}) você não possui consultas agendadas na clínica.",
+        ]
+        linhas.extend(bloco_aniv)
+        linhas.append("\nDesejo um excelente e produtivo dia! 🌸")
+        return "\n".join(linhas)
 
     linhas = [
         f"{saudacao}",
@@ -192,6 +229,7 @@ def _montar_mensagem_matinal(nome_dra: str, data_hoje: datetime.date, agenda: di
         primeira_hora = sessoes[0]["data_hora"].astimezone(BRASILIA).strftime("%H:%M")
         linhas.append(f"\n⏰ *Primeiro atendimento:* às *{primeira_hora}*.")
 
+    linhas.extend(bloco_aniv)
     linhas.append("\nDesejo um dia muito produtivo e abençoado! 💼🌸")
     return "\n".join(linhas)
 
