@@ -3588,13 +3588,29 @@ def _excedeu_limite_de_mensagens(telefone: str) -> bool:
     return False
 
 
+def _mesmo_telefone_br(tel_a: str | None, tel_b: str | None) -> bool:
+    """Compara dois telefones brasileiros tolerando ausência de DDI 55 e do 9º dígito."""
+    a = "".join(c for c in (tel_a or "") if c.isdigit())
+    b = "".join(c for c in (tel_b or "") if c.isdigit())
+    if not a or not b:
+        return False
+    if a == b:
+        return True
+    # Remove DDI 55 se presente e compara DDD + últimos 8 dígitos
+    if a.startswith("55") and len(a) >= 12:
+        a = a[2:]
+    if b.startswith("55") and len(b) >= 12:
+        b = b[2:]
+    if len(a) >= 10 and len(b) >= 10:
+        return a[:2] == b[:2] and a[-8:] == b[-8:]
+    return a[-8:] == b[-8:]
+
+
 def _extrair_mensagem_whatsapp(
     payload: dict,
-) -> tuple[str | None, str | None, bool, str | None, str | None]:
-    """Extrai (remoteJid, texto, from_me, message_id, push_name) de um webhook da Evolution API.
-
-    O formato exato de aninhamento varia entre versões da Evolution API — tenta as
-    duas variações documentadas antes de desistir.
+) -> tuple[str | None, str | None, bool, str | None, str | None, dict | None, bool]:
+    """Extrai (remoteJid, texto, from_me, message_id, push_name, message_key, eh_audio)
+    de um webhook da Evolution API (suporta texto, mensagens efêmeras e áudios).
     """
     dados = payload.get("data") or {}
     push_name = dados.get("pushName")
@@ -3609,11 +3625,17 @@ def _extrair_mensagem_whatsapp(
         mensagem_obj = mensagem_obj.get("message")
 
     if not isinstance(chave, dict) or not isinstance(mensagem_obj, dict):
-        return None, None, False, None, push_name
+        return None, None, False, None, push_name, None, False
 
     # Se for mensagem de grupo identificada pela chave, ignora de imediato
     if bool(chave.get("participant")) or dados.get("isGroup") is True:
-        return None, None, False, None, push_name
+        return None, None, False, None, push_name, None, False
+
+    # Desembrulha mensagens efêmeras / viewOnce se necessário
+    if isinstance(mensagem_obj.get("ephemeralMessage"), dict):
+        mensagem_obj = mensagem_obj["ephemeralMessage"].get("message") or mensagem_obj
+    if isinstance(mensagem_obj.get("viewOnceMessage"), dict):
+        mensagem_obj = mensagem_obj["viewOnceMessage"].get("message") or mensagem_obj
 
     remote_jid = chave.get("remoteJid")
     from_me = bool(chave.get("fromMe"))
@@ -3622,7 +3644,8 @@ def _extrair_mensagem_whatsapp(
         mensagem_obj.get("conversation")
         or (mensagem_obj.get("extendedTextMessage") or {}).get("text")
     )
-    return remote_jid, texto, from_me, message_id, push_name
+    eh_audio = bool(mensagem_obj.get("audioMessage"))
+    return remote_jid, texto, from_me, message_id, push_name, chave, eh_audio
 
 
 @app.post("/webhook/whatsapp")
@@ -3635,11 +3658,11 @@ async def webhook_whatsapp(request: Request):
         return {"status": "ignorado"}
 
     instance = payload.get("instance")
-    remote_jid, texto, from_me, message_id, push_name = _extrair_mensagem_whatsapp(payload)
+    remote_jid, texto, from_me, message_id, push_name, message_key, eh_audio = _extrair_mensagem_whatsapp(payload)
     # trunca pro limite da coluna (VARCHAR(100)) e trata string vazia como "sem nome"
     push_name = (push_name or "").strip()[:100] or None
 
-    if not instance or from_me or not remote_jid or not texto:
+    if not instance or from_me or not remote_jid or (not texto and not eh_audio):
         return {"status": "ignorado"}
 
     # Grupos, listas de transmissão, status e canais não são pacientes.
@@ -3656,89 +3679,130 @@ async def webhook_whatsapp(request: Request):
 
     telefone_paciente = remote_jid.split("@")[0]
 
-    if message_id:
-        async with db.pool.acquire() as conn:
-            inserida = await conn.fetchval(
-                """
-                INSERT INTO whatsapp_mensagens_processadas (message_id)
-                VALUES ($1)
-                ON CONFLICT (message_id) DO NOTHING
-                RETURNING message_id
-                """,
-                message_id,
-            )
-        if inserida is None:
-            # a Evolution API às vezes reenvia o mesmo evento de webhook — sem isso,
-            # o bot respondia a mesma mensagem mais de uma vez (visto em produção)
-            logger.info("Mensagem duplicada ignorada: %s", message_id)
-            return {"status": "duplicado"}
-
-    if settings.bot_telefones_permitidos:
-        permitidos = {t.strip() for t in settings.bot_telefones_permitidos.split(",") if t.strip()}
-        if telefone_paciente not in permitidos:
-            logger.info("Mensagem ignorada (modo teste, número fora da lista): %s", telefone_paciente)
-            return {"status": "ignorado_modo_teste"}
-
-    if _excedeu_limite_de_mensagens(telefone_paciente):
-        logger.warning("Mensagem ignorada (limite de mensagens por número excedido): %s", telefone_paciente)
-        return {"status": "ignorado_limite"}
-
+    # Resolve o profissional via SECURITY DEFINER (o webhook não tem auth Clerk;
+    # SELECT direto em profissionais retorna None por causa do RLS).
+    db.profissional_atual.set(None)
     async with db.pool.acquire() as conn:
         profissional_id = await conn.fetchval(
-            "SELECT id FROM profissionais WHERE whatsapp_instance = $1", instance
+            "SELECT fn_profissional_id_por_whatsapp_instance($1)", instance
         )
     if profissional_id is None:
         logger.warning("Webhook recebido para instância desconhecida: %s", instance)
         return {"status": "instancia_desconhecida"}
 
-    # Trava por paciente: se duas mensagens do mesmo telefone chegarem quase juntas
-    # (a Evolution API às vezes dispara webhooks assim), processa uma de cada vez —
-    # senão as duas leriam o mesmo histórico e uma sobrescreveria o turno da outra.
-    async with _lock_da_conversa(profissional_id, telefone_paciente):
+    token_ctx = db.profissional_atual.set(profissional_id)
+    try:
+        if message_id:
+            async with db.pool.acquire() as conn:
+                inserida = await conn.fetchval(
+                    """
+                    INSERT INTO whatsapp_mensagens_processadas (message_id)
+                    VALUES ($1)
+                    ON CONFLICT (message_id) DO NOTHING
+                    RETURNING message_id
+                    """,
+                    message_id,
+                )
+            if inserida is None:
+                logger.info("Mensagem duplicada ignorada: %s", message_id)
+                return {"status": "duplicado"}
+
+        if settings.bot_telefones_permitidos:
+            permitidos = {t.strip() for t in settings.bot_telefones_permitidos.split(",") if t.strip()}
+            if telefone_paciente not in permitidos:
+                logger.info("Mensagem ignorada (modo teste, número fora da lista): %s", telefone_paciente)
+                return {"status": "ignorado_modo_teste"}
+
+        if _excedeu_limite_de_mensagens(telefone_paciente):
+            logger.warning("Mensagem ignorada (limite de mensagens por número excedido): %s", telefone_paciente)
+            return {"status": "ignorado_limite"}
+
+        # Se veio áudio, baixa da Evolution API e transcreve com OpenAI Whisper
+        if not texto and eh_audio and message_key:
+            media = await evolution.baixar_media_base64(instance, message_key)
+            if media:
+                audio_bytes, mimetype = media
+                try:
+                    texto = await ia.transcrever_audio_whatsapp(audio_bytes, mimetype)
+                except Exception:
+                    logger.exception("Erro ao transcrever áudio do WhatsApp (telefone=%s)", telefone_paciente)
+                    texto = None
+            if not texto:
+                await evolution.enviar_mensagem_texto(
+                    instance,
+                    telefone_paciente,
+                    "Não consegui ouvir seu áudio direito agora. Pode enviar novamente ou escrever por texto?",
+                )
+                return {"status": "audio_nao_transcrito"}
+
+        # Verifica se quem mandou mensagem é a própria profissional (Modo Doutora / Secretária Executiva)
         async with db.pool.acquire() as conn:
-            linha = await conn.fetchrow(
-                "SELECT historico FROM bot_conversas WHERE profissional_id = $1 AND telefone_paciente = $2",
-                profissional_id, telefone_paciente,
+            tel_profissional = await conn.fetchval(
+                "SELECT telefone_notificacao FROM profissionais WHERE id = $1",
+                profissional_id,
             )
-            historico = json.loads(linha["historico"]) if linha else []
+        eh_modo_doutora = _mesmo_telefone_br(telefone_paciente, tel_profissional)
 
-        try:
-            resultado = await bot.processar_mensagem(profissional_id, telefone_paciente, texto, historico)
-        except Exception:
-            logger.exception("Erro processando mensagem do bot (telefone=%s)", telefone_paciente)
-            return {"status": "erro"}
+        # Trava por telefone: processa uma mensagem por vez para evitar race condition no histórico
+        async with _lock_da_conversa(profissional_id, telefone_paciente):
+            async with db.pool.acquire() as conn:
+                linha = await conn.fetchrow(
+                    "SELECT historico FROM bot_conversas WHERE profissional_id = $1 AND telefone_paciente = $2",
+                    profissional_id, telefone_paciente,
+                )
+                historico = json.loads(linha["historico"]) if linha else []
 
-        resposta = resultado.get("resposta") or ""
-        novo_historico = (
-            historico + [{"role": "user", "content": texto}, {"role": "assistant", "content": resposta}]
-        )[-HISTORICO_MAX_MENSAGENS:]
-
-        async with db.pool.acquire() as conn:
-            await conn.execute(
-                """
-                INSERT INTO bot_conversas (profissional_id, telefone_paciente, nome_whatsapp, historico, atualizado_em)
-                VALUES ($1, $2, $3, $4::jsonb, now())
-                ON CONFLICT (profissional_id, telefone_paciente)
-                DO UPDATE SET
-                    historico = $4::jsonb,
-                    nome_whatsapp = COALESCE($3, bot_conversas.nome_whatsapp),
-                    atualizado_em = now(),
-                    nudge_enviado = false
-                """,
-                profissional_id, telefone_paciente, push_name, json.dumps(novo_historico),
-            )
-
-    if resposta:
-        partes = [p.strip() for p in resposta.split("[NOVA_MENSAGEM]") if p.strip()]
-        for i, parte in enumerate(partes):
             try:
-                await evolution.enviar_mensagem_texto(instance, telefone_paciente, parte)
-                if i < len(partes) - 1:
-                    await asyncio.sleep(1.5)
+                if eh_modo_doutora:
+                    logger.info("Modo Doutora acionado (profissional=%s, telefone=%s)", profissional_id, telefone_paciente)
+                    resposta = await bot.processar_mensagem_secretaria(
+                        profissional_id, telefone_paciente, texto, historico
+                    )
+                else:
+                    resultado = await bot.processar_mensagem(
+                        profissional_id, telefone_paciente, texto, historico
+                    )
+                    resposta = resultado.get("resposta") or ""
             except Exception:
-                logger.exception("Erro enviando resposta via Evolution API (telefone=%s)", telefone_paciente)
+                logger.exception("Erro processando mensagem do bot (telefone=%s)", telefone_paciente)
+                return {"status": "erro"}
 
-    return {"status": "ok"}
+            novo_historico = (
+                historico + [{"role": "user", "content": texto}, {"role": "assistant", "content": resposta}]
+            )[-HISTORICO_MAX_MENSAGENS:]
+
+            async with db.pool.acquire() as conn:
+                await conn.execute(
+                    """
+                    INSERT INTO bot_conversas (profissional_id, telefone_paciente, nome_whatsapp, historico, atualizado_em, nudge_enviado)
+                    VALUES ($1, $2, $3, $4::jsonb, now(), $5)
+                    ON CONFLICT (profissional_id, telefone_paciente)
+                    DO UPDATE SET
+                        historico = $4::jsonb,
+                        nome_whatsapp = COALESCE($3, bot_conversas.nome_whatsapp),
+                        atualizado_em = now(),
+                        nudge_enviado = $5
+                    """,
+                    profissional_id,
+                    telefone_paciente,
+                    push_name,
+                    json.dumps(novo_historico),
+                    eh_modo_doutora,  # nunca manda nudge de agendamento pra própria doutora
+                )
+
+        if resposta:
+            partes = [p.strip() for p in resposta.split("[NOVA_MENSAGEM]") if p.strip()]
+            for i, parte in enumerate(partes):
+                try:
+                    await evolution.enviar_mensagem_texto(instance, telefone_paciente, parte)
+                    if i < len(partes) - 1:
+                        await asyncio.sleep(1.5)
+                except Exception:
+                    logger.exception("Erro enviando resposta via Evolution API (telefone=%s)", telefone_paciente)
+
+        return {"status": "ok"}
+    finally:
+        db.profissional_atual.reset(token_ctx)
 
 
 @app.get("/google/conectar")

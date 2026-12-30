@@ -21,20 +21,27 @@ const API_URL = process.env.API_URL ?? "http://localhost:8000";
 
 async function apiFetch<T>(path: string): Promise<T> {
   const { getToken } = await auth();
-  const token = await getToken();
   const cookieStore = await cookies();
   const adminAlvo = cookieStore.get("nc_admin_profissional_id")?.value;
 
-  const headers: Record<string, string> = {};
-  if (token) headers.Authorization = `Bearer ${token}`;
-  if (adminAlvo && /^\d+$/.test(adminAlvo)) {
-    headers["X-Admin-Profissional-Id"] = adminAlvo;
+  async function executar() {
+    const token = await getToken();
+    const headers: Record<string, string> = {};
+    if (token) headers.Authorization = `Bearer ${token}`;
+    if (adminAlvo && /^\d+$/.test(adminAlvo)) {
+      headers["X-Admin-Profissional-Id"] = adminAlvo;
+    }
+    return fetch(`${API_URL}${path}`, {
+      cache: "no-store",
+      headers: Object.keys(headers).length ? headers : undefined,
+    });
   }
 
-  const res = await fetch(`${API_URL}${path}`, {
-    cache: "no-store",
-    headers: Object.keys(headers).length ? headers : undefined,
-  });
+  let res = await executar();
+  // Se houve 401 transitório (ex.: rotação/latência), tenta 1 vez novamente antes de redirecionar.
+  if (res.status === 401) {
+    res = await executar();
+  }
 
   if (res.status === 401) {
     redirect("/entrar");

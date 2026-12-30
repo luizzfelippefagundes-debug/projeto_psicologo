@@ -183,3 +183,25 @@ async def gerar_laudo_modelo_ia(
     )
     return (resposta.choices[0].message.content or "").strip()
 
+
+async def transcrever_audio_whatsapp(audio_bytes: bytes, mimetype: str = "audio/ogg") -> str:
+    """Transcreve áudios recebidos no WhatsApp (pacientes ou Modo Doutora) via OpenAI Whisper."""
+    if not settings.openai_api_key or not audio_bytes:
+        return ""
+    ext_map = {
+        "audio/ogg": "ogg",
+        "audio/mpeg": "mp3",
+        "audio/mp4": "m4a",
+        "audio/wav": "wav",
+        "audio/webm": "webm",
+    }
+    ext = ext_map.get(mimetype.lower(), "ogg")
+    client = _get_client()
+    resp = await client.audio.transcriptions.create(
+        model="whisper-1",
+        file=(f"audio.{ext}", audio_bytes, mimetype),
+        language="pt",
+    )
+    return (getattr(resp, "text", None) or "").strip()
+
+

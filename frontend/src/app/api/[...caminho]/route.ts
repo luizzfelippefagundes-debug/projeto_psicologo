@@ -21,19 +21,36 @@ async function repassar(req: NextRequest, { params }: { params: Promise<{ caminh
   if (adminAlvo && /^\d+$/.test(adminAlvo)) {
     cabecalhos.set("X-Admin-Profissional-Id", adminAlvo);
   }
-  if (!cabecalhos.has("authorization")) {
-    const { getToken } = await auth();
+  const enviouAuthProprio = cabecalhos.has("authorization");
+  const { getToken } = await auth();
+  if (!enviouAuthProprio) {
     const token = await getToken();
     if (token) cabecalhos.set("authorization", `Bearer ${token}`);
   }
 
-  const resposta = await fetch(destino, {
+  const corpo = SEM_CORPO.has(req.method) ? undefined : await req.arrayBuffer();
+
+  let resposta = await fetch(destino, {
     method: req.method,
     headers: cabecalhos,
-    body: SEM_CORPO.has(req.method) ? undefined : await req.arrayBuffer(),
+    body: corpo,
     cache: "no-store",
     redirect: "manual",
   });
+
+  if (resposta.status === 401 && !enviouAuthProprio) {
+    const novoToken = await getToken();
+    if (novoToken) {
+      cabecalhos.set("authorization", `Bearer ${novoToken}`);
+      resposta = await fetch(destino, {
+        method: req.method,
+        headers: cabecalhos,
+        body: corpo,
+        cache: "no-store",
+        redirect: "manual",
+      });
+    }
+  }
   const saida = new Headers(resposta.headers);
   saida.delete("content-encoding");
   saida.delete("content-length");

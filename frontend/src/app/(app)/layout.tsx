@@ -3,6 +3,7 @@ import { BottomNavMobile } from "@/components/BottomNavMobile";
 import { NotificacaoPwa } from "@/components/BotaoInstalarPwa";
 import { TenantBrandIcons } from "@/components/TenantBrandIcons";
 import { AdminImpersonationBanner } from "@/components/AdminContaSwitcher";
+import { ClerkSessionKeepAlive } from "@/components/ClerkSessionKeepAlive";
 import { getMe } from "@/lib/api";
 
 export default async function AppLayout({
@@ -18,6 +19,7 @@ export default async function AppLayout({
       data-tema={profissional.tema === "landing" ? "landing" : undefined}
     >
       <TenantBrandIcons slug={profissional.slug} />
+      <ClerkSessionKeepAlive />
       <Sidebar profissional={profissional} />
       {/*
         Sem barra de cima no celular: o pt é só o notch + um respiro. O pb é a

@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { SignOutButton } from "@clerk/nextjs";
 import { ThemeToggle } from "@/components/ThemeToggle";
+import { ClerkSessionKeepAlive } from "@/components/ClerkSessionKeepAlive";
 import { iniciais } from "@/lib/format";
 
 export function AgendarShell({
@@ -47,6 +48,7 @@ export function AgendarShell({
 
   return (
     <div className="flex min-h-dvh flex-1 flex-col overflow-x-clip bg-[#F5F7F6] text-slate-900 dark:bg-[#0C1113] dark:text-slate-100">
+      <ClerkSessionKeepAlive />
       {/* Header translúcido estilo app de bem-estar */}
       <header
         className="sticky top-0 z-30 border-b border-black/[0.06] bg-white/85 backdrop-blur-xl dark:border-white/[0.07] dark:bg-[#11171A]/90"

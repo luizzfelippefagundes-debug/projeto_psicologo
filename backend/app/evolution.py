@@ -1,3 +1,4 @@
+import base64
 import json
 import logging
 
@@ -41,6 +42,34 @@ async def get_qrcode(instance: str) -> str | None:
     return None
 
 
+async def baixar_media_base64(instance: str, message_key: dict) -> tuple[bytes, str] | None:
+    """Baixa mídia (ex.: áudio de voz) via Evolution API e retorna (bytes, mimetype)."""
+    url = f"{settings.evolution_api_url}/chat/getBase64FromMediaMessage/{instance}"
+    headers = {"apikey": settings.evolution_api_key or ""}
+    body = {"message": {"key": message_key}, "convertToMp4": False}
+    async with httpx.AsyncClient(timeout=30) as client:
+        try:
+            r = await client.post(url, json=body, headers=headers)
+            if r.status_code not in (200, 201):
+                logger.warning(
+                    "Evolution getBase64FromMediaMessage retornou HTTP %s (instance=%s)",
+                    r.status_code,
+                    instance,
+                )
+                return None
+            data = r.json()
+            b64 = data.get("base64")
+            if not b64:
+                return None
+            if "," in b64 and b64.startswith("data:"):
+                b64 = b64.split(",", 1)[1]
+            mimetype = (data.get("mimetype") or "audio/ogg").split(";")[0].strip()
+            return base64.b64decode(b64), mimetype
+        except Exception:
+            logger.exception("Falha ao baixar mídia da Evolution API (instance=%s)", instance)
+            return None
+
+
 async def enviar_mensagem_texto(instance: str, numero: str, texto: str) -> None:
     """Envia uma mensagem de texto pelo WhatsApp via Evolution API.
 
@@ -69,27 +98,34 @@ async def enviar_mensagem_proativa(instance: str, numero: str, texto: str) -> No
 
 
 async def _registrar_no_historico(instance: str, numero: str, texto: str) -> None:
+    # Resolve o profissional via função SECURITY DEFINER (funciona mesmo sem contexto RLS prévio)
     async with db.pool.acquire() as conn:
         profissional_id = await conn.fetchval(
-            "SELECT id FROM profissionais WHERE whatsapp_instance = $1", instance
+            "SELECT fn_profissional_id_por_whatsapp_instance($1)", instance
         )
-        if profissional_id is None:
-            return
-        atual = await conn.fetchval(
-            "SELECT historico FROM bot_conversas WHERE profissional_id = $1 AND telefone_paciente = $2",
-            profissional_id, numero,
-        )
-        historico = json.loads(atual) if atual else []
-        historico.append({"role": "assistant", "content": texto})
-        historico = historico[-HISTORICO_MAX_MENSAGENS:]
-        # nudge_enviado = true: o lembrete de reengajamento ("podemos continuar no
-        # agendamento?") não faz sentido logo depois de uma mensagem proativa dessas
-        await conn.execute(
-            """
-            INSERT INTO bot_conversas (profissional_id, telefone_paciente, historico, atualizado_em, nudge_enviado)
-            VALUES ($1, $2, $3::jsonb, now(), true)
-            ON CONFLICT (profissional_id, telefone_paciente)
-            DO UPDATE SET historico = $3::jsonb, atualizado_em = now(), nudge_enviado = true
-            """,
-            profissional_id, numero, json.dumps(historico),
-        )
+    if profissional_id is None:
+        return
+
+    token_ctx = db.profissional_atual.set(profissional_id)
+    try:
+        async with db.pool.acquire() as conn:
+            atual = await conn.fetchval(
+                "SELECT historico FROM bot_conversas WHERE profissional_id = $1 AND telefone_paciente = $2",
+                profissional_id, numero,
+            )
+            historico = json.loads(atual) if atual else []
+            historico.append({"role": "assistant", "content": texto})
+            historico = historico[-HISTORICO_MAX_MENSAGENS:]
+            # nudge_enviado = true: o lembrete de reengajamento ("podemos continuar no
+            # agendamento?") não faz sentido logo depois de uma mensagem proativa dessas
+            await conn.execute(
+                """
+                INSERT INTO bot_conversas (profissional_id, telefone_paciente, historico, atualizado_em, nudge_enviado)
+                VALUES ($1, $2, $3::jsonb, now(), true)
+                ON CONFLICT (profissional_id, telefone_paciente)
+                DO UPDATE SET historico = $3::jsonb, atualizado_em = now(), nudge_enviado = true
+                """,
+                profissional_id, numero, json.dumps(historico),
+            )
+    finally:
+        db.profissional_atual.reset(token_ctx)

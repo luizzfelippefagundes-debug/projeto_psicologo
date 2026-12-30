@@ -861,7 +861,7 @@ async def processar_mensagem(
         "1. Apresentação calorosa e perguntar se já é paciente ou primeiro atendimento\n"
         "2. Perguntar o nome completo com gentileza\n"
         "3. Perguntar se prefere presencial ou online\n"
-        "4. Confirmar a unidade/local (Barra de São Francisco ou Vitória)\n"
+        f"4. Confirmar a unidade/local ({nomes_locais})\n"
         "5. Chamar buscar_proximos_horarios — chame a ferramenta direto assim que souber o local, sem perguntas intermediárias de datas\n"
         "6. Apresentar as opções de horários de forma humanizada, elegante e espaçada\n"
         "7. Confirmar o agendamento acolhendo os dados necessários com leveza\n"
@@ -2011,8 +2011,9 @@ async def processar_mensagem_secretaria(
     hoje_fmt = agora.strftime("%d/%m/%Y")
     hora_fmt = agora.strftime("%H:%M")
 
+    nome_dra = profissional["nome"] if profissional else "a psicóloga"
     system_prompt = (
-        f"Você é a Laura, Secretária Executiva e Assistente Pessoal da Dra. Jamilly Tassinari (e da gestão da clínica).\n"
+        f"Você é a Laura, Secretária Executiva e Assistente Pessoal de {nome_dra} (e da gestão da clínica).\n"
         f"Você está falando DIRETAMENTE com o(a) administrador(a) / doutor(a) da clínica.\n\n"
         f"Data atual: {hoje_fmt} ({dia_str}), horário: {hora_fmt} (Horário de Brasília).\n"
         f"Locais disponíveis: {nomes_locais}.\n\n"
